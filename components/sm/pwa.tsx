@@ -25,6 +25,11 @@ export function PwaProvider() {
   }, [theme])
 
   useEffect(() => {
+    // Carrega os dados do banco de dados (com fallback local se offline).
+    void useApp.getState().hydrate()
+  }, [])
+
+  useEffect(() => {
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (navigator as Navigator & { standalone?: boolean }).standalone === true

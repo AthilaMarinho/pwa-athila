@@ -25,3 +25,15 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# banco de dados local (libSQL/SQLite)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+local.db
+
+# variáveis de ambiente locais
+.env.local
+
+!.env.example

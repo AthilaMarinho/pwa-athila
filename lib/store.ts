@@ -2,6 +2,7 @@
 
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { api, apiDelete, apiPatch, apiPost } from './api-client'
 import { estimateEtaMin, initialsOf, nowTime, pathDistanceKm } from './geo'
 import { seedCompanies, seedDrivers, seedIncidents, seedNotifications, seedOrders, seedRoutes, seedUsers } from './seed'
 import type {
@@ -59,6 +60,7 @@ interface State {
   notifications: AppNotification[]
   orderSeq: number
 
+  hydrate: (force?: boolean) => Promise<void>
   login: (email: string, password: string) => Result & { role?: Role }
   register: (p: RegisterPayload) => Result & { role?: Role; code?: string }
   logout: () => void
@@ -111,12 +113,39 @@ function routeMetrics(orderIds: string[], orders: Order[]) {
   return { distanceKm, etaMin: estimateEtaMin(distanceKm, stops.length) }
 }
 
+let hydrated = false
+
 export const useApp = create<State>()(
   persist(
     (set, get) => ({
       session: null,
       theme: 'light',
       ...initialData(),
+
+      hydrate: async (force = false) => {
+        if (hydrated && !force) return
+        hydrated = true
+        const data = await api<{
+          companies: Company[]
+          drivers: Driver[]
+          orders: Order[]
+          routes: DeliveryRoute[]
+          incidents: Incident[]
+          notifications: AppNotification[]
+          orderSeq: number
+        }>('/api/bootstrap')
+        if (data && data.companies.length > 0) {
+          set({
+            companies: data.companies,
+            drivers: data.drivers,
+            orders: data.orders,
+            routes: data.routes,
+            incidents: data.incidents,
+            notifications: data.notifications,
+            orderSeq: data.orderSeq,
+          })
+        }
+      },
 
       login: (email, password) => {
         const user = get().users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase())
@@ -126,6 +155,8 @@ export const useApp = create<State>()(
         set({
           session: { email: user.email, name: user.name, role: user.role, companyId: user.companyId, driverId: user.driverId },
         })
+        void apiPost('/api/auth/login', { email, password })
+        void get().hydrate()
         return { ok: true, role: user.role }
       },
 
@@ -193,6 +224,7 @@ export const useApp = create<State>()(
           users: [...s.users, user],
           session: { email: user.email, name: user.name, role: user.role, companyId: user.companyId, driverId: user.driverId },
         })
+        void apiPost('/api/auth/register', p).then(() => get().hydrate(true))
         return { ok: true, role: p.role, code }
       },
 
@@ -214,15 +246,20 @@ export const useApp = create<State>()(
         }
         set({ orders: [order, ...s.orders], orderSeq: s.orderSeq + 1 })
         get().pushNotification(`Novo pedido ${id}`, `${order.customer} • ${order.neighborhood} • ${order.productType}`, 'neutral', 'admin')
+        void apiPost('/api/orders', { ...o, companyId: company.id }).then((r) => {
+          if (r) void get().hydrate(true)
+        })
         return id
       },
 
-      setOrderStatus: (id, status) =>
+      setOrderStatus: (id, status) => {
         set((s) => ({
           orders: s.orders.map((o) =>
             o.id === id ? { ...o, status, deliveredAt: status === 'Entregue' ? new Date().toISOString() : o.deliveredAt } : o,
           ),
-        })),
+        }))
+        void apiPatch(`/api/orders/${id}`, { status })
+      },
 
       createRoute: (driverId, orderIds, optimized) => {
         const s = get()
@@ -250,6 +287,9 @@ export const useApp = create<State>()(
           orders: s.orders.map((o) => (orderIds.includes(o.id) ? { ...o, routeId: id, driverId } : o)),
         })
         get().pushNotification(`${id} planejada para ${driver.name}`, `${orderIds.length} paradas • ${weight} kg`, 'success')
+        void apiPost('/api/routes', { driverId, orderIds, optimized }).then((r) => {
+          if (r) void get().hydrate(true)
+        })
         return { ok: true, message: `${id} criada` }
       },
 
@@ -264,6 +304,7 @@ export const useApp = create<State>()(
         })
         const driver = s.drivers.find((d) => d.id === route.driverId)
         get().pushNotification(`${routeId} iniciada por ${driver?.name ?? 'entregador'}`, `${route.orderIds.length} paradas programadas`, 'neutral')
+        void apiPost(`/api/routes/${routeId}/start`)
       },
 
       cancelRoute: (routeId) => {
@@ -274,6 +315,7 @@ export const useApp = create<State>()(
           routes: s.routes.filter((r) => r.id !== routeId),
           orders: s.orders.map((o) => (o.routeId === routeId ? { ...o, routeId: undefined, driverId: undefined } : o)),
         })
+        void apiPost(`/api/routes/${routeId}/cancel`)
       },
 
       completeStop: (orderId) => {
@@ -297,19 +339,30 @@ export const useApp = create<State>()(
         }
         set({ orders, routes, drivers })
         get().pushNotification(`${orderId} entregue`, `${order.customer} • ${order.neighborhood} • ${nowTime()}`, 'success')
+        void apiPost('/api/routes/complete-stop', { orderId })
       },
 
-      addDriver: (d) =>
+      addDriver: (d) => {
         set((s) => ({
           drivers: [
             ...s.drivers,
             { ...d, id: Math.max(0, ...s.drivers.map((x) => x.id)) + 1, initials: initialsOf(d.name), rating: 5, location: 'Mercado Central' },
           ],
-        })),
+        }))
+        void apiPost('/api/drivers', d).then((r) => {
+          if (r) void get().hydrate(true)
+        })
+      },
 
-      setDriverStatus: (id, status) => set((s) => ({ drivers: s.drivers.map((d) => (d.id === id ? { ...d, status } : d)) })),
+      setDriverStatus: (id, status) => {
+        set((s) => ({ drivers: s.drivers.map((d) => (d.id === id ? { ...d, status } : d)) }))
+        void apiPatch(`/api/drivers/${id}`, { status })
+      },
 
-      removeDriver: (id) => set((s) => ({ drivers: s.drivers.filter((d) => d.id !== id) })),
+      removeDriver: (id) => {
+        set((s) => ({ drivers: s.drivers.filter((d) => d.id !== id) }))
+        void apiDelete(`/api/drivers/${id}`)
+      },
 
       reportIncident: (orderId, driverId, type, note) => {
         const s = get()
@@ -328,6 +381,7 @@ export const useApp = create<State>()(
           orders: s.orders.map((o) => (o.id === orderId ? { ...o, status: 'Com ocorrência' } : o)),
         })
         get().pushNotification(`Ocorrência em ${orderId}`, `${type}${note ? ` • ${note}` : ''}`, 'danger')
+        void apiPost('/api/incidents', { orderId, driverId, type, note })
       },
 
       resolveIncident: (orderId, { reassignTo, etaMin, note }) => {
@@ -375,6 +429,7 @@ export const useApp = create<State>()(
           incidents: [incident, ...s.incidents.filter((i) => i.id !== incident.id)],
         })
         get().pushNotification(`Ocorrência resolvida em ${orderId}`, detail, 'success')
+        void apiPost('/api/incidents/resolve', { orderId, reassignTo, etaMin, note })
       },
 
       tick: () =>
@@ -388,7 +443,10 @@ export const useApp = create<State>()(
           }),
         })),
 
-      markAllRead: () => set((s) => ({ notifications: s.notifications.map((n) => ({ ...n, unread: false })) })),
+      markAllRead: () => {
+        set((s) => ({ notifications: s.notifications.map((n) => ({ ...n, unread: false })) }))
+        void apiPost('/api/notifications/read-all')
+      },
 
       pushNotification: (title, meta, tone, role) =>
         set((s) => ({
@@ -400,8 +458,11 @@ export const useApp = create<State>()(
     }),
     {
       name: 'smartmarket_state',
-      version: 1,
+      version: 2,
       storage: createJSONStorage(() => localStorage),
+      // Os dados operacionais vêm do banco via /api/bootstrap; no navegador
+      // ficam só sessão, tema e usuários demo (fallback offline).
+      partialize: (s) => ({ session: s.session, theme: s.theme, users: s.users }),
     },
   ),
 )
