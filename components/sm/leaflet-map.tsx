@@ -159,7 +159,7 @@ export default function LeafletMap({
 
       if (!fittedRef.current) {
         fittedRef.current = true
-        if (bounds.length > 1) map.fitBounds(bounds, { padding: [24, 24] })
+        if (bounds.length > 1) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 14 })
         else map.setView([ORIGIN_LATLNG.lat, ORIGIN_LATLNG.lng], 13)
       }
     }
