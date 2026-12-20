@@ -195,7 +195,7 @@ export function RouteMap({
   highlightOrderIds?: string[]
 }) {
   return (
-    <div className={cn('relative w-full rounded-lg overflow-hidden bg-surface-container-low dark:bg-secondary border border-border dark:border-on-surface-variant', className)}>
+    <div className={cn('relative isolate z-0 w-full rounded-lg overflow-hidden bg-surface-container-low dark:bg-secondary border border-border dark:border-on-surface-variant', className)}>
       <LeafletMap
         routes={routes}
         orders={orders}
@@ -219,6 +219,8 @@ export function OrderDetail({ order, drivers }: { order: Order; drivers: Driver[
     ['Valor', formatBRL(order.value)],
     ['Entregador', driver ? `${driver.name} (${driver.vehicle})` : 'Não atribuído'],
     ['Rota', order.routeId ?? '—'],
+    ['Pagamento', `${order.paymentStatus ?? 'Pendente'}${order.paymentMethod ? ` • ${order.paymentMethod}` : ''}`],
+    ...(order.proofCode ? [['Prova de entrega', `Código ${order.proofCode}`] as [string, string]] : []),
   ]
   return (
     <dl className="grid grid-cols-1 gap-gutter-sm">
