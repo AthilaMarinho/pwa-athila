@@ -15,6 +15,13 @@
       "when": 1797768658854,
       "tag": "0001_pagamento-e-prova",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797770095928,
+      "tag": "0002_autenticacao-email",
+      "breakpoints": true
     }
   ]
 }

@@ -61,8 +61,10 @@ interface State {
   orderSeq: number
 
   hydrate: (force?: boolean) => Promise<void>
-  login: (email: string, password: string) => Promise<Result & { role?: Role }>
-  register: (p: RegisterPayload) => Promise<Result & { role?: Role; code?: string }>
+  login: (email: string, password: string) => Promise<Result & { role?: Role; needsVerification?: boolean }>
+  register: (
+    p: RegisterPayload,
+  ) => Promise<Result & { role?: Role; code?: string; needsVerification?: boolean; demoCode?: string }>
   logout: () => void
   setTheme: (t: 'light' | 'dark') => void
   resetDemo: () => void
@@ -163,7 +165,11 @@ export const useApp = create<State>()(
           return { ok: true, role: result.data.session.role }
         }
         if (!result.unreachable) {
-          return { ok: false, error: result.error ?? 'E-mail ou senha inválidos.' }
+          return {
+            ok: false,
+            error: result.error ?? 'E-mail ou senha inválidos.',
+            needsVerification: result.status === 403,
+          }
         }
         // Sem API (offline): fallback para os perfis locais de demonstração.
         const user = get().users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase())
@@ -177,14 +183,23 @@ export const useApp = create<State>()(
       },
 
       register: async (p) => {
-        const result = await apiResult<{ session: Session; code?: string }>('/api/auth/register', {
+        const result = await apiResult<{
+          needsVerification: boolean
+          email: string
+          code?: string
+          demoCode?: string
+        }>('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify(p),
         })
         if (result.ok && result.data) {
-          set({ session: result.data.session })
-          await get().hydrate(true)
-          return { ok: true, role: p.role, code: result.data.code }
+          return {
+            ok: true,
+            role: p.role,
+            code: result.data.code,
+            needsVerification: true,
+            demoCode: result.data.demoCode,
+          }
         }
         if (!result.unreachable) {
           return { ok: false, error: result.error ?? 'Não foi possível criar a conta.' }
