@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from 'react'
 
+import 'leaflet/dist/leaflet.css'
+
 import { ORIGIN_LATLNG, ORIGIN_NAME, latLngFor } from '@/lib/geo'
 import type { DeliveryRoute, Driver, Order } from '@/lib/types'
 
@@ -38,7 +40,6 @@ export default function LeafletMap({
     let cancelled = false
     async function init() {
       const L = (await import('leaflet')).default
-      await import('leaflet/dist/leaflet.css')
       if (cancelled || !containerRef.current || mapRef.current) return
       const map = L.map(containerRef.current, { scrollWheelZoom: false })
       const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
