@@ -21,7 +21,13 @@ export default function EntregadorPage() {
   const reportIncident = useApp((s) => s.reportIncident)
   const setDriverStatus = useApp((s) => s.setDriverStatus)
   const tick = useApp((s) => s.tick)
+  const sendLocation = useApp((s) => s.sendLocation)
   const [reportFor, setReportFor] = useState<string | null>(null)
+  const [gpsOn, setGpsOn] = useState(false)
+  const [deliverFor, setDeliverFor] = useState<string | null>(null)
+  const [proofCode, setProofCode] = useState('')
+  const [payment, setPayment] = useState<'Pago' | 'Na entrega' | 'Pendente'>('Pago')
+  const [paymentMethod, setPaymentMethod] = useState('Pix')
   const [type, setType] = useState<IncidentType>('Atraso no trânsito')
   const [note, setNote] = useState('')
 
@@ -36,6 +42,16 @@ export default function EntregadorPage() {
     const t = setInterval(tick, 3000)
     return () => clearInterval(t)
   }, [route?.status, tick])
+
+  useEffect(() => {
+    if (!gpsOn || !('geolocation' in navigator)) return
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => sendLocation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
+      () => toast('Não consegui acessar o GPS do celular'),
+      { enableHighAccuracy: true, maximumAge: 10000 },
+    )
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [gpsOn, sendLocation])
 
   if (!driver) return <EmptyState icon="person_off" title="Perfil de entregador não encontrado" />
 
@@ -53,6 +69,24 @@ export default function EntregadorPage() {
         title={route ? 'Rota do dia' : 'Sem rota atribuída'}
         subtitle={route ? `${route.id} • ${done}/${stops.length} entregas • ${formatKm(route.distanceKm)}` : 'Aguarde a central despachar uma rota'}
       />
+
+      <div className={cn(card, 'p-gutter-md flex items-center justify-between gap-gutter-md')}>
+        <div className="flex flex-col">
+          <span className="font-label text-label-lg text-on-surface dark:text-on-secondary">Compartilhar GPS</span>
+          <span className={mutedText}>
+            {gpsOn ? 'A central vê sua posição no mapa' : 'Ative para a central acompanhar você'}
+          </span>
+        </div>
+        <button
+          type="button"
+          aria-pressed={gpsOn}
+          onClick={() => setGpsOn((v) => !v)}
+          className={cn(btnSmall, 'py-gutter-sm', gpsOn ? 'bg-success-container text-on-success-container' : 'border border-border')}
+        >
+          <Icon name="my_location" className="text-[16px]" />
+          {gpsOn ? 'GPS ligado' : 'Ligar GPS'}
+        </button>
+      </div>
 
       <div className={cn(card, 'p-gutter-md flex flex-col gap-gutter-sm')}>
         <span className="font-label text-label-lg text-on-surface dark:text-on-secondary">Meu status</span>
@@ -148,10 +182,7 @@ export default function EntregadorPage() {
                         <button
                           type="button"
                           className={cn(btnSmall, 'flex-1 bg-primary-dark text-on-primary-dark py-gutter-sm')}
-                          onClick={() => {
-                            completeStop(o.id)
-                            toast(`Entrega ${o.id} confirmada`)
-                          }}
+                          onClick={() => setDeliverFor(o.id)}
                         >
                           <Icon name="task_alt" className="text-[16px]" />
                           Entregue
@@ -173,6 +204,55 @@ export default function EntregadorPage() {
           </section>
         </div>
       )}
+
+      <Sheet open={!!deliverFor} onClose={() => setDeliverFor(null)} title="Confirmar entrega">
+        <Field label="Código do cliente (prova de entrega)">
+          <input
+            value={proofCode}
+            onChange={(e) => setProofCode(e.target.value)}
+            className={inputCls}
+            placeholder="Ex.: 1234"
+            inputMode="numeric"
+          />
+        </Field>
+        <Field label="Pagamento">
+          <Segmented
+            label="Pagamento"
+            value={payment}
+            onChange={(v) => setPayment(v as typeof payment)}
+            options={[
+              { value: 'Pago', label: 'Pago' },
+              { value: 'Na entrega', label: 'Na entrega' },
+              { value: 'Pendente', label: 'Pendente' },
+            ]}
+          />
+        </Field>
+        <Field label="Forma de pagamento">
+          <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className={inputCls}>
+            {['Pix', 'Cartão', 'Dinheiro', 'Boleto'].map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </Field>
+        <button
+          type="button"
+          className={cn(btnPrimary, 'w-full')}
+          onClick={() => {
+            if (!deliverFor) return
+            completeStop(deliverFor, {
+              proofCode: proofCode.trim() || undefined,
+              paymentStatus: payment,
+              paymentMethod,
+            })
+            toast(`Entrega ${deliverFor} confirmada`)
+            setDeliverFor(null)
+            setProofCode('')
+          }}
+        >
+          <Icon name="task_alt" className="text-[18px]" />
+          Confirmar entrega
+        </button>
+      </Sheet>
 
       <Sheet open={!!reportFor} onClose={() => setReportFor(null)} title="Reportar ocorrência">
         <div className="grid grid-cols-2 gap-gutter-sm">

@@ -73,7 +73,11 @@ interface State {
   createRoute: (driverId: number, orderIds: string[], optimized: boolean) => Result
   startRoute: (routeId: string) => void
   cancelRoute: (routeId: string) => void
-  completeStop: (orderId: string) => void
+  completeStop: (
+    orderId: string,
+    options?: { proofCode?: string; paymentStatus?: 'Pendente' | 'Pago' | 'Na entrega'; paymentMethod?: string },
+  ) => void
+  sendLocation: (lat: number, lng: number, accuracy?: number) => void
 
   addDriver: (d: Omit<Driver, 'id' | 'initials' | 'rating' | 'location'>) => void
   setDriverStatus: (id: number, status: DriverStatus) => void
@@ -344,12 +348,14 @@ export const useApp = create<State>()(
         void apiPost(`/api/routes/${routeId}/cancel`)
       },
 
-      completeStop: (orderId) => {
+      completeStop: (orderId, options) => {
         const s = get()
         const order = s.orders.find((o) => o.id === orderId)
         if (!order) return
         const orders = s.orders.map((o) =>
-          o.id === orderId ? { ...o, status: 'Entregue' as const, deliveredAt: new Date().toISOString() } : o,
+          o.id === orderId
+            ? { ...o, status: 'Entregue' as const, deliveredAt: new Date().toISOString(), ...options }
+            : o,
         )
         let routes = s.routes
         let drivers = s.drivers
@@ -365,7 +371,17 @@ export const useApp = create<State>()(
         }
         set({ orders, routes, drivers })
         get().pushNotification(`${orderId} entregue`, `${order.customer} • ${order.neighborhood} • ${nowTime()}`, 'success')
-        void apiPost('/api/routes/complete-stop', { orderId })
+        void apiPost('/api/routes/complete-stop', { orderId, ...options })
+      },
+
+      sendLocation: (lat, lng, accuracy) => {
+        const driverId = get().session?.driverId
+        set((s) => ({
+          drivers: s.drivers.map((d) =>
+            d.id === driverId ? { ...d, lat, lng, lastLocationAt: new Date().toISOString() } : d,
+          ),
+        }))
+        void apiPost('/api/drivers/location', { lat, lng, accuracy })
       },
 
       addDriver: (d) => {
