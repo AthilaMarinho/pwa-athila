@@ -11,7 +11,9 @@ import * as schema from './schema'
  * - Produção (Turso): defina DATABASE_URL (libsql://...) e
  *   DATABASE_AUTH_TOKEN nas variáveis de ambiente (ex.: Vercel).
  */
-const url = process.env.DATABASE_URL ?? 'file:local.db'
+const url =
+  process.env.DATABASE_URL ??
+  (process.env.NODE_ENV === 'production' ? 'file:/tmp/smartmarket.db' : 'file:local.db')
 const authToken = process.env.DATABASE_AUTH_TOKEN
 
 export const libsql = createClient({ url, authToken })

@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 
 import type { Role } from '../types'
 import { db } from './client'
+import { ensureDatabase } from './ensure'
 import { sessions, users } from './schema'
 import { DbError } from './errors'
 
@@ -29,6 +30,7 @@ function tokenFromRequest(request: Request): string | null {
 
 /** Resolve o usuário da sessão (cookie httpOnly) ou null se não autenticado. */
 export async function getAuthUser(request: Request): Promise<AuthUser | null> {
+  await ensureDatabase()
   const token = tokenFromRequest(request)
   if (!token) return null
   const tokenHash = createHash('sha256').update(token).digest('hex')

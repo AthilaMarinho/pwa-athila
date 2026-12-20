@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 
-import { estimateEtaMin, initialsOf, pathDistanceKm } from '../geo'
+import { estimateEtaMin, initialsOf, optimizeOrder, pathDistanceKm } from '../geo'
 import type {
   AppNotification,
   Company,
@@ -20,11 +20,13 @@ import type {
 } from '../types'
 import type { AuthUser } from './auth'
 import { db } from './client'
+import { ensureDatabase } from './ensure'
 import { hashPassword, verifyPassword } from './password'
 import {
   companies,
   counters,
   customers,
+  driverLocations,
   drivers,
   incidents,
   notifications,
@@ -96,6 +98,9 @@ const toOrder = (o: OrderRow, companyName: string): Order => ({
   notes: o.notes ?? undefined,
   createdAt: o.createdAt,
   deliveredAt: o.deliveredAt ?? undefined,
+  paymentStatus: o.paymentStatus,
+  paymentMethod: o.paymentMethod ?? undefined,
+  proofCode: o.proofCode ?? undefined,
 })
 
 const toRoute = (r: RouteRow, orderIds: string[]): DeliveryRoute => ({
@@ -137,6 +142,15 @@ const toNotification = (n: NotificationRow): AppNotification => ({
 /* ------------------------------------------------------------------ */
 
 export async function getBootstrap(user?: AuthUser) {
+  const locationRows = await db
+    .select()
+    .from(driverLocations)
+    .orderBy(desc(driverLocations.recordedAt))
+    .limit(500)
+  const latestLocation = new Map<number, (typeof locationRows)[number]>()
+  for (const loc of locationRows) {
+    if (!latestLocation.has(loc.driverId)) latestLocation.set(loc.driverId, loc)
+  }
   const [companyRows, driverRows, orderRows, routeRows, stopRows, incidentRows, notificationRows] =
     await Promise.all([
       db.select().from(companies),
@@ -198,7 +212,10 @@ export async function getBootstrap(user?: AuthUser) {
 
   return {
     companies: scopedCompanies.map(toCompany),
-    drivers: scopedDrivers.map(toDriver),
+    drivers: scopedDrivers.map((d) => {
+      const loc = latestLocation.get(d.id)
+      return { ...toDriver(d), lat: loc?.lat, lng: loc?.lng, lastLocationAt: loc?.recordedAt }
+    }),
     orders: scopedOrders.map((o) => toOrder(o, companyName.get(o.companyId) ?? '')),
     routes: scopedRoutes.map((r) => toRoute(r, stopsByRoute.get(r.id) ?? [])),
     incidents: scopedIncidents.map(toIncident),
@@ -235,6 +252,7 @@ async function createSession(userId: string) {
 }
 
 export async function login(email: string, password: string) {
+  await ensureDatabase()
   const [user] = await db
     .select()
     .from(users)
@@ -282,6 +300,7 @@ const genCompanyCode = () => {
 }
 
 export async function register(p: RegisterPayload) {
+  await ensureDatabase()
   const email = p.email.trim().toLowerCase()
   const [existing] = await db.select().from(users).where(eq(users.email, email)).limit(1)
   if (existing) throw new DbError('Já existe uma conta com este e-mail.', 409)
@@ -532,8 +551,12 @@ export async function createRoute(driverId: number, orderIds: string[], optimize
   const weight = selected.reduce((sum, o) => sum + o.weightKg, 0)
   if (weight > driver.capacityKg) throw new DbError('Capacidade do veículo excedida.')
 
-  const hoods = [...new Set(selected.map((o) => o.neighborhood))].slice(0, 2)
-  const stops = orderIds.map((id) => selected.find((o) => o.id === id)?.neighborhood ?? '')
+  const ordered = optimized
+    ? optimizeOrder(selected)
+    : orderIds.map((id) => selected.find((o) => o.id === id)!)
+  const orderedIds = ordered.map((o) => o.id)
+  const hoods = [...new Set(ordered.map((o) => o.neighborhood))].slice(0, 2)
+  const stops = ordered.map((o) => o.neighborhood)
   const distanceKm = pathDistanceKm(stops)
 
   const route = await db.transaction(async (tx) => {
@@ -552,11 +575,11 @@ export async function createRoute(driverId: number, orderIds: string[], optimize
         progress: 0,
       })
       .returning()
-    for (const [index, orderId] of orderIds.entries()) {
+    for (const [index, orderId] of orderedIds.entries()) {
       await tx.insert(routeStops).values({ routeId: id, orderId, sequence: index + 1 })
       await tx.update(orders).set({ routeId: id, driverId }).where(eq(orders.id, orderId))
     }
-    return toRoute(row, orderIds)
+    return toRoute(row, orderedIds)
   })
 
   await pushNotification(
@@ -608,14 +631,26 @@ export async function cancelRoute(routeId: string) {
   })
 }
 
-export async function completeStop(orderId: string) {
+export interface CompleteStopOptions {
+  proofCode?: string
+  paymentStatus?: 'Pendente' | 'Pago' | 'Na entrega'
+  paymentMethod?: string
+}
+
+export async function completeStop(orderId: string, options: CompleteStopOptions = {}) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1)
   if (!order) throw new DbError('Pedido não encontrado.', 404)
 
   await db.transaction(async (tx) => {
     await tx
       .update(orders)
-      .set({ status: 'Entregue', deliveredAt: now() })
+      .set({
+        status: 'Entregue',
+        deliveredAt: now(),
+        proofCode: options.proofCode ?? order.proofCode,
+        paymentStatus: options.paymentStatus ?? order.paymentStatus,
+        paymentMethod: options.paymentMethod ?? order.paymentMethod,
+      })
       .where(eq(orders.id, orderId))
     await tx
       .insert(orderStatusHistory)
@@ -790,4 +825,110 @@ export async function assertRouteAccess(user: AuthUser, routeId: string) {
     throw new DbError('Seu perfil não tem permissão para esta rota.', 403)
   }
   return route
+}
+
+/* ------------------------------------------------------------------ */
+/* GPS do entregador                                                   */
+/* ------------------------------------------------------------------ */
+
+export async function recordDriverLocation(
+  driverId: number,
+  lat: number,
+  lng: number,
+  accuracy?: number,
+) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new DbError('Coordenadas inválidas.')
+  }
+  const [driver] = await db.select().from(drivers).where(eq(drivers.id, driverId)).limit(1)
+  if (!driver) throw new DbError('Entregador não encontrado.', 404)
+  await db.insert(driverLocations).values({
+    driverId,
+    lat,
+    lng,
+    accuracy: accuracy ?? null,
+  })
+  await db
+    .update(drivers)
+    .set({ locationLabel: `GPS ${lat.toFixed(4)}, ${lng.toFixed(4)}`, updatedAt: now() })
+    .where(eq(drivers.id, driverId))
+  return { lat, lng, recordedAt: now() }
+}
+
+/* ------------------------------------------------------------------ */
+/* Importação/exportação de pedidos (CSV)                               */
+/* ------------------------------------------------------------------ */
+
+function parseCsvLine(line: string, separator: string): string[] {
+  const cells: string[] = []
+  let current = ''
+  let quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') { current += '"'; i++ }
+      else if (ch === '"') quoted = false
+      else current += ch
+    } else if (ch === '"') quoted = true
+    else if (ch === separator) { cells.push(current.trim()); current = '' }
+    else current += ch
+  }
+  cells.push(current.trim())
+  return cells
+}
+
+/**
+ * Importa pedidos de CSV com cabeçalho:
+ * cliente;telefone;endereco;bairro;peso;valor;janela;prioridade;tipo
+ * Aceita ; ou , como separador. Linhas inválidas são relatadas, não abortam.
+ */
+export async function importOrdersCsv(csv: string, companyId?: string) {
+  const lines = csv.split(/\r?\n/).filter((l) => l.trim())
+  if (lines.length < 2) throw new DbError('CSV vazio ou sem linhas de pedidos.')
+  const separator = lines[0].includes(';') ? ';' : ','
+  const created: string[] = []
+  const errors: string[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const [customer, phone, address, neighborhood, weight, value, window, priority, productType] =
+      parseCsvLine(lines[i], separator)
+    if (!customer || !address || !neighborhood) {
+      errors.push(`Linha ${i + 1}: cliente, endereço e bairro são obrigatórios.`)
+      continue
+    }
+    try {
+      const order = await createOrder({
+        customer,
+        customerPhone: phone ?? '',
+        address,
+        neighborhood,
+        weight: Number(String(weight ?? '0').replace(',', '.')) || 0,
+        value: Number(String(value ?? '0').replace(',', '.')) || 0,
+        window: window || '08:00 - 12:00',
+        priority: (['Alta', 'Normal', 'Baixa'].includes(priority) ? priority : 'Normal') as Order['priority'],
+        productType: (['Refrigerado', 'Congelado', 'Comum'].includes(productType)
+          ? productType
+          : 'Comum') as Order['productType'],
+        companyId,
+      })
+      created.push(order.id)
+    } catch (error) {
+      errors.push(`Linha ${i + 1}: ${error instanceof Error ? error.message : 'erro desconhecido'}`)
+    }
+  }
+  return { created, errors }
+}
+
+export async function exportOrdersCsv(user: AuthUser): Promise<string> {
+  const data = await getBootstrap(user)
+  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const header =
+    'pedido;cliente;telefone;endereco;bairro;status;prioridade;tipo;peso_kg;valor;janela;empresa;pagamento;forma_pagamento;criado_em;entregue_em'
+  const rows = data.orders.map((o) =>
+    [
+      o.id, o.customer, o.customerPhone, o.address, o.neighborhood, o.status, o.priority,
+      o.productType, o.weight, o.value.toFixed(2).replace('.', ','), o.window, o.companyName,
+      o.paymentStatus ?? 'Pendente', o.paymentMethod ?? '', o.createdAt, o.deliveredAt ?? '',
+    ].map(esc).join(';'),
+  )
+  return [header, ...rows].join('\n')
 }

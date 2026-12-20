@@ -88,3 +88,35 @@ export function initialsOf(name: string) {
       .join('') || '??'
   )
 }
+
+/** Coordenadas reais aproximadas dos bairros (Fortaleza/CE). */
+export interface LatLng { lat: number; lng: number }
+export const ORIGIN_LATLNG: LatLng = { lat: -3.7275, lng: -38.5275 }
+export const NEIGHBORHOOD_LATLNG: Record<string, LatLng> = {
+  Aldeota: { lat: -3.7333, lng: -38.5000 },
+  Meireles: { lat: -3.7250, lng: -38.4970 },
+  Varjota: { lat: -3.7380, lng: -38.4860 },
+  'Dionísio Torres': { lat: -3.7450, lng: -38.4970 },
+  Cocó: { lat: -3.7480, lng: -38.4750 },
+  Papicu: { lat: -3.7390, lng: -38.4620 },
+  Fátima: { lat: -3.7520, lng: -38.5230 },
+  Benfica: { lat: -3.7400, lng: -38.5380 },
+  Centro: { lat: -3.7275, lng: -38.5275 },
+}
+export function latLngFor(neighborhood: string): LatLng {
+  return NEIGHBORHOOD_LATLNG[neighborhood] ?? ORIGIN_LATLNG
+}
+/** Distância em km entre dois pontos (haversine). */
+export function haversineKm(a: LatLng, b: LatLng): number {
+  const R = 6371
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)) * 10) / 10
+}
+/** ETA em minutos assumindo velocidade média urbana de 25 km/h. */
+export function etaFromKm(km: number): number {
+  return Math.max(1, Math.round((km / 25) * 60))
+}

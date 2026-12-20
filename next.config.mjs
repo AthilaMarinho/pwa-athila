@@ -3,6 +3,7 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  outputFileTracingIncludes: { '/api/**': ['./drizzle/**'] },
   images: {
     unoptimized: true,
   },

@@ -13,6 +13,7 @@ export default function PedidosPage() {
   const orders = useApp((s) => s.orders)
   const drivers = useApp((s) => s.drivers)
   const setOrderStatus = useApp((s) => s.setOrderStatus)
+  const hydrate = useApp((s) => s.hydrate)
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('Todos')
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
@@ -34,10 +35,41 @@ export default function PedidosPage() {
         title="Pedidos"
         subtitle={`${orders.length} pedidos no total`}
         action={
-          <button type="button" className={btnPrimary} onClick={() => setCreating(true)}>
-            <Icon name="add" className="text-[18px]" />
-            <span className="hidden sm:inline">Novo pedido</span>
-          </button>
+          <div className="flex gap-gutter-sm">
+            <label className={cn(btnSmall, 'border border-border py-gutter-sm cursor-pointer')}>
+              <Icon name="upload_file" className="text-[16px]" />
+              <span className="hidden sm:inline">Importar CSV</span>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!file) return
+                  const csv = await file.text()
+                  const res = await fetch('/api/orders/import', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ csv }),
+                  })
+                  const data = await res.json().catch(() => null)
+                  if (res.ok && data) {
+                    toast(`${data.created.length} pedidos importados${data.errors.length ? `, ${data.errors.length} linhas com erro` : ''}`)
+                    void hydrate(true)
+                  } else toast(data?.error ?? 'Falha ao importar o CSV')
+                }}
+              />
+            </label>
+            <a href="/api/orders/export" className={cn(btnSmall, 'border border-border py-gutter-sm')}>
+              <Icon name="download" className="text-[16px]" />
+              <span className="hidden sm:inline">Exportar</span>
+            </a>
+            <button type="button" className={btnPrimary} onClick={() => setCreating(true)}>
+              <Icon name="add" className="text-[18px]" />
+              <span className="hidden sm:inline">Novo pedido</span>
+            </button>
+          </div>
         }
       />
 

@@ -14,7 +14,7 @@ export default function MonitoramentoPage() {
   const drivers = useApp((s) => s.drivers)
   const routes = useApp((s) => s.routes)
   const incidents = useApp((s) => s.incidents)
-  const tick = useApp((s) => s.tick)
+  const hydrate = useApp((s) => s.hydrate)
   const reportIncident = useApp((s) => s.reportIncident)
   const resolveIncident = useApp((s) => s.resolveIncident)
 
@@ -28,9 +28,10 @@ export default function MonitoramentoPage() {
 
   useEffect(() => {
     if (!live) return
-    const t = setInterval(tick, 3000)
+    void hydrate(true)
+    const t = setInterval(() => void hydrate(true), 10000)
     return () => clearInterval(t)
-  }, [live, tick])
+  }, [live, hydrate])
 
   const activeRoutes = routes.filter((r) => r.status === 'Em rota')
   const open = incidents.filter((i) => i.status === 'Aberta')

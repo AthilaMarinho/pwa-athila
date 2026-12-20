@@ -1,11 +1,17 @@
 'use client'
 
 import { useState, type FormEvent } from 'react'
+import dynamic from 'next/dynamic'
 import { cn } from '@/lib/utils'
 import { NEIGHBORHOOD_NAMES, ORIGIN, ORIGIN_NAME, formatBRL, pointFor, type Point } from '@/lib/geo'
 import { useApp, type NewOrder } from '@/lib/store'
 import type { DeliveryRoute, Driver, Order, Priority, ProductType } from '@/lib/types'
 import { Badge, Field, Icon, Segmented, btnPrimary, card, inputCls, mutedText, statusTone } from './ui'
+
+const LeafletMap = dynamic(() => import('./leaflet-map'), {
+  ssr: false,
+  loading: () => <div className="absolute inset-0 flex items-center justify-center text-sm opacity-60">Carregando mapa…</div>,
+})
 
 const productIcon: Record<ProductType, string> = { Comum: 'inventory_2', Refrigerado: 'kitchen', Congelado: 'ac_unit' }
 
@@ -188,87 +194,16 @@ export function RouteMap({
   className?: string
   highlightOrderIds?: string[]
 }) {
-  const stopOrders = orders.filter(
-    (o) => highlightOrderIds?.includes(o.id) || routes.some((r) => r.orderIds.includes(o.id)),
-  )
   return (
     <div className={cn('relative w-full rounded-lg overflow-hidden bg-surface-container-low dark:bg-secondary border border-border dark:border-on-surface-variant', className)}>
-      <svg viewBox="0 0 360 200" className="w-full h-full" role="img" aria-label="Mapa esquemático das rotas de entrega">
-        <g stroke="currentColor" className="text-border dark:text-on-surface-variant" strokeWidth="6" strokeLinecap="round">
-          <line x1="0" y1="60" x2="360" y2="40" />
-          <line x1="0" y1="150" x2="360" y2="170" />
-          <line x1="120" y1="0" x2="100" y2="200" />
-          <line x1="240" y1="0" x2="270" y2="200" />
-          <line x1="0" y1="105" x2="360" y2="110" strokeWidth="3" />
-          <line x1="180" y1="0" x2="190" y2="200" strokeWidth="3" />
-        </g>
-        {routes.map((r, i) => {
-          const pts = [ORIGIN, ...r.orderIds.map((id) => pointFor(orders.find((o) => o.id === id)?.neighborhood ?? ''))]
-          return (
-            <polyline
-              key={r.id}
-              points={pts.map((p) => `${p.x},${p.y}`).join(' ')}
-              fill="none"
-              stroke={ROUTE_STROKES[i % ROUTE_STROKES.length]}
-              strokeWidth={selectedDriverId === r.driverId ? 4 : 2.5}
-              strokeDasharray={r.status === 'Planejada' ? '6 4' : undefined}
-              strokeLinejoin="round"
-              opacity={selectedDriverId && selectedDriverId !== r.driverId ? 0.35 : 1}
-            />
-          )
-        })}
-        <g>
-          <rect x={ORIGIN.x - 9} y={ORIGIN.y - 9} width="18" height="18" rx="4" fill="#142D27" />
-          <text x={ORIGIN.x} y={ORIGIN.y + 4} textAnchor="middle" fontSize="10" fill="#fff" fontWeight="700">
-            M
-          </text>
-          <text x={ORIGIN.x} y={ORIGIN.y + 22} textAnchor="middle" fontSize="8" className="fill-on-surface-variant dark:fill-primary-container">
-            {ORIGIN_NAME}
-          </text>
-        </g>
-        {stopOrders.map((o) => {
-          const p = pointFor(o.neighborhood)
-          const fill = o.status === 'Entregue' ? '#16A36A' : o.status === 'Com ocorrência' ? '#E45757' : '#FFFFFF'
-          return (
-            <g key={o.id}>
-              <circle cx={p.x} cy={p.y} r="5" fill={fill} stroke="#142D27" strokeWidth="1.5" />
-              <text x={p.x} y={p.y - 9} textAnchor="middle" fontSize="7.5" className="fill-on-surface-variant dark:fill-primary-container">
-                {o.neighborhood}
-              </text>
-            </g>
-          )
-        })}
-        {routes
-          .filter((r) => r.status === 'Em rota')
-          .map((r) => {
-            const d = drivers.find((x) => x.id === r.driverId)
-            if (!d) return null
-            const p = positionOnRoute(r, orders)
-            const active = selectedDriverId === d.id
-            return (
-              <g
-                key={r.id}
-                transform={`translate(${p.x},${p.y})`}
-                className={onSelectDriver ? 'cursor-pointer' : undefined}
-                onClick={() => onSelectDriver?.(d.id)}
-                style={{ transition: 'transform 900ms linear' }}
-              >
-                <circle r={active ? 13 : 11} fill={active ? '#16A36A' : '#142D27'} stroke="#fff" strokeWidth="2" />
-                <text y="3.5" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#fff">
-                  {d.initials}
-                </text>
-              </g>
-            )
-          })}
-      </svg>
-      <div className="absolute bottom-gutter-sm left-gutter-sm flex gap-gutter-sm font-label text-label-sm text-on-surface-variant dark:text-primary-container bg-surface/85 dark:bg-on-background/85 rounded-md px-gutter-sm py-1">
-        <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-full bg-primary" /> Entregue
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-full bg-danger" /> Ocorrência
-        </span>
-      </div>
+      <LeafletMap
+        routes={routes}
+        orders={orders}
+        drivers={drivers}
+        selectedDriverId={selectedDriverId}
+        onSelectDriver={onSelectDriver}
+        highlightOrderIds={highlightOrderIds}
+      />
     </div>
   )
 }
