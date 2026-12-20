@@ -162,7 +162,6 @@
 /* Mapa (Leaflet): contém os painéis internos (z-index 400+) dentro do
    próprio contêiner, para nunca ficar por cima de modais, menus e toasts. */
 .leaflet-container {
-  position: relative;
   z-index: 0;
   isolation: isolate;
   font-family: inherit;
