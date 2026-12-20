@@ -129,3 +129,16 @@ DATABASE_URL=libsql://seu-banco.turso.io DATABASE_AUTH_TOKEN=seu-token pnpm db:s
   de demonstração (migrações + seed automáticos na primeira chamada).
   Para dados definitivos, configure o Turso — as migrações e o seed
   também rodam automaticamente na primeira chamada.
+
+## Autenticação por e-mail
+
+- Cadastro cria a conta **sem sessão** e envia um código de 6 dígitos
+  (válido por 10 min, máx. 5 tentativas e 5 códigos/hora por e-mail).
+- `POST /api/auth/verify-email` confirma o código e cria a sessão.
+- `POST /api/auth/resend-code` reenvia o código de confirmação.
+- `POST /api/auth/forgot-password` + `POST /api/auth/reset-password`
+  redefinem a senha por código e invalidam as sessões existentes.
+- Login de conta não confirmada retorna `403` e a tela oferece o código.
+- Envio real via **Resend**: defina `RESEND_API_KEY` e `EMAIL_FROM`.
+  Sem a chave, modo demonstração: o código aparece na tela.
+  Sem domínio verificado no Resend, só entrega para o e-mail dono da conta.

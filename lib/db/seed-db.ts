@@ -207,6 +207,7 @@ export async function seedDatabase() {
         companyId: u.companyId ?? null,
         driverId: u.driverId ?? null,
         store: u.store ?? null,
+        emailVerifiedAt: new Date().toISOString(),
       })
       .onConflictDoNothing()
   }

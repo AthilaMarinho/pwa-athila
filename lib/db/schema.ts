@@ -88,6 +88,7 @@ export const users = sqliteTable(
     companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
     driverId: integer('driver_id').references(() => drivers.id, { onDelete: 'set null' }),
     store: text('store'),
+    emailVerifiedAt: text('email_verified_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -330,3 +331,19 @@ export type RouteRow = typeof routes.$inferSelect
 export type RouteStopRow = typeof routeStops.$inferSelect
 export type IncidentRow = typeof incidents.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
+
+/** Códigos de verificação enviados por e-mail (confirmação e senha). */
+export const authCodes = sqliteTable(
+  'auth_codes',
+  {
+    id: text('id').primaryKey(),
+    email: text('email').notNull(),
+    purpose: text('purpose', { enum: ['verify-email', 'reset-password'] }).notNull(),
+    codeHash: text('code_hash').notNull(),
+    expiresAt: text('expires_at').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    consumedAt: text('consumed_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('auth_codes_email_idx').on(t.email, t.purpose, t.createdAt)],
+)

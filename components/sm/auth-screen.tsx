@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, type FormEvent } from 'react'
 import { cn } from '@/lib/utils'
+import { apiResult } from '@/lib/api-client'
 import { ROLE_HOME, useApp, type RegisterPayload } from '@/lib/store'
 import type { Role, Vehicle } from '@/lib/types'
 import { InstallButton } from './pwa'
@@ -18,7 +19,7 @@ function IconInput({ icon, ...props }: { icon: string } & React.InputHTMLAttribu
   return (
     <div className="relative">
       <Icon name={icon} className="absolute left-gutter-md top-1/2 -translate-y-1/2 text-neutral-40 dark:text-primary-container" />
-      <input {...props} className={cn(inputCls, 'pl-10 py-gutter-md')} />
+      <input {...props} className={cn(inputCls, 'pl-12 py-gutter-md')} />
     </div>
   )
 }
@@ -29,7 +30,12 @@ export function AuthScreen() {
   const session = useApp((s) => s.session)
   const login = useApp((s) => s.login)
   const register = useApp((s) => s.register)
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [mode, setMode] = useState<'login' | 'register' | 'verify' | 'forgot' | 'reset'>('login')
+  const [code, setCode] = useState('')
+  const [demoCode, setDemoCode] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+  const [resendIn, setResendIn] = useState(0)
+  const [busy, setBusy] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPass, setShowPass] = useState(false)
@@ -43,12 +49,108 @@ export function AuthScreen() {
     if (hydrated && session && !companyCode) router.replace(ROLE_HOME[session.role])
   }, [hydrated, session, router, companyCode])
 
+  useEffect(() => {
+    if (resendIn <= 0) return
+    const t = setInterval(() => setResendIn((v) => Math.max(0, v - 1)), 1000)
+    return () => clearInterval(t)
+  }, [resendIn])
+
+  const startVerification = (demo?: string) => {
+    setMode('verify')
+    setCode('')
+    setDemoCode(demo ?? null)
+    setResendIn(60)
+    setNotice(
+      demo
+        ? 'Ambiente de demonstração: o envio de e-mail ainda não está conectado, então mostramos seu código aqui.'
+        : `Enviamos um código de 6 dígitos para ${email}. Ele vale por 10 minutos.`,
+    )
+  }
+
   const onLogin = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
+    setBusy(true)
     const r = await login(email, password)
-    if (!r.ok) return setError(r.error)
+    setBusy(false)
+    if (!r.ok) {
+      if (r.needsVerification) {
+        const res = await apiResult<{ demoCode?: string }>('/api/auth/resend-code', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        })
+        startVerification(res.data?.demoCode)
+        return
+      }
+      return setError(r.error)
+    }
     toast('Bem-vindo de volta!')
+  }
+
+  const onVerify = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    const res = await apiResult<{ session: { role: Role } }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    })
+    setBusy(false)
+    if (!res.ok) return setError(res.error ?? 'Código inválido.')
+    toast('E-mail confirmado! Bem-vindo(a).')
+    window.location.reload()
+  }
+
+  const onResend = async () => {
+    setError('')
+    const res = await apiResult<{ demoCode?: string }>('/api/auth/resend-code', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    })
+    if (!res.ok) return setError(res.error ?? 'Não foi possível reenviar.')
+    startVerification(res.data?.demoCode)
+    toast('Novo código enviado')
+  }
+
+  const onForgot = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    const res = await apiResult<{ demoCode?: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    })
+    setBusy(false)
+    if (!res.ok) return setError(res.error ?? 'Não foi possível enviar o código.')
+    setMode('reset')
+    setCode('')
+    setDemoCode(res.data?.demoCode ?? null)
+    setNotice(
+      res.data?.demoCode
+        ? 'Ambiente de demonstração: mostramos seu código aqui.'
+        : `Se ${email} tiver uma conta, enviamos um código de 6 dígitos.`,
+    )
+  }
+
+  const onReset = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setError('')
+    const f = new FormData(e.currentTarget)
+    const newPassword = String(f.get('newPassword') ?? '')
+    if (newPassword.length < 8) return setError('A nova senha deve ter pelo menos 8 caracteres.')
+    if (newPassword !== String(f.get('confirm') ?? '')) return setError('As senhas não coincidem.')
+    setBusy(true)
+    const res = await apiResult('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, password: newPassword }),
+    })
+    setBusy(false)
+    if (!res.ok) return setError(res.error ?? 'Não foi possível redefinir a senha.')
+    toast('Senha redefinida! Entre com a nova senha.')
+    setMode('login')
+    setPassword('')
+    setNotice('')
+    setDemoCode(null)
   }
 
   const pickDemo = async (demoEmail: string) => {
@@ -64,7 +166,7 @@ export function AuthScreen() {
     setError('')
     const f = new FormData(e.currentTarget)
     const get = (k: string) => String(f.get(k) ?? '').trim()
-    if (get('password').length < 6) return setError('A senha deve ter pelo menos 6 caracteres.')
+    if (get('password').length < 8) return setError('A senha deve ter pelo menos 8 caracteres.')
     if (get('password') !== get('confirm')) return setError('As senhas não coincidem.')
     const payload: RegisterPayload = {
       role,
@@ -87,10 +189,13 @@ export function AuthScreen() {
     if (role === 'delivery' && employment === 'autonomous' && payload.cnhNumber!.length !== 11) {
       return setError('Informe os 11 dígitos da CNH para verificação.')
     }
+    setBusy(true)
     const r = await register(payload)
+    setBusy(false)
     if (!r.ok) return setError(r.error)
+    setEmail(payload.email)
     if (r.code) setCompanyCode(r.code)
-    else toast('Conta criada com sucesso!')
+    startVerification(r.demoCode)
   }
 
   return (
@@ -132,10 +237,11 @@ export function AuthScreen() {
           <section className={cn(card, 'p-gutter-lg flex flex-col gap-gutter-lg')}>
             <Segmented
               label="Acesso"
-              value={mode}
+              value={mode === 'register' ? 'register' : 'login'}
               onChange={(m) => {
                 setMode(m)
                 setError('')
+                setNotice('')
               }}
               options={[
                 { value: 'login', label: 'Entrar' },
@@ -143,8 +249,27 @@ export function AuthScreen() {
               ]}
             />
             <h2 className="font-headline text-headline-md text-on-surface dark:text-on-secondary">
-              {mode === 'login' ? 'Acesse sua conta' : 'Crie sua conta'}
+              {mode === 'login'
+                ? 'Acesse sua conta'
+                : mode === 'register'
+                  ? 'Crie sua conta'
+                  : mode === 'verify'
+                    ? 'Confirme seu e-mail'
+                    : mode === 'forgot'
+                      ? 'Esqueci minha senha'
+                      : 'Redefinir senha'}
             </h2>
+            {notice && (mode === 'verify' || mode === 'reset') && (
+              <p className="p-gutter-sm rounded-md bg-success-container text-on-success-container font-body text-body-sm">
+                {notice}
+                {demoCode && (
+                  <>
+                    {' '}
+                    Seu código é <strong className="font-mono tracking-widest">{demoCode}</strong>.
+                  </>
+                )}
+              </p>
+            )}
 
             {error && (
               <p role="alert" className="p-gutter-sm rounded-md bg-danger-container text-on-danger-container font-body text-body-sm">
@@ -152,7 +277,71 @@ export function AuthScreen() {
               </p>
             )}
 
-            {mode === 'login' ? (
+            {mode === 'verify' ? (
+              <form onSubmit={onVerify} className="flex flex-col gap-gutter-md">
+                <Field label="Código de 6 dígitos">
+                  <input
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    className={cn(inputCls, 'text-center font-mono text-title-lg tracking-[0.5em] py-gutter-md')}
+                  />
+                </Field>
+                <button type="submit" disabled={busy || code.length !== 6} className={cn(btnPrimary, 'w-full disabled:opacity-50')}>
+                  <Icon name="mark_email_read" className="text-[18px]" />
+                  {busy ? 'Confirmando…' : 'Confirmar e-mail'}
+                </button>
+                <button
+                  type="button"
+                  disabled={resendIn > 0}
+                  onClick={onResend}
+                  className="font-label text-label-lg text-primary-dark dark:text-primary disabled:opacity-50"
+                >
+                  {resendIn > 0 ? `Reenviar código em ${resendIn}s` : 'Reenviar código'}
+                </button>
+              </form>
+            ) : mode === 'forgot' ? (
+              <form onSubmit={onForgot} className="flex flex-col gap-gutter-md">
+                <p className={mutedText}>Informe o e-mail da conta e enviaremos um código para criar uma nova senha.</p>
+                <Field label="E-mail">
+                  <IconInput icon="mail" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" />
+                </Field>
+                <button type="submit" disabled={busy} className={cn(btnPrimary, 'w-full disabled:opacity-50')}>
+                  {busy ? 'Enviando…' : 'Enviar código'}
+                </button>
+                <button type="button" onClick={() => setMode('login')} className="font-label text-label-lg text-primary-dark dark:text-primary">
+                  Voltar para entrar
+                </button>
+              </form>
+            ) : mode === 'reset' ? (
+              <form onSubmit={onReset} className="flex flex-col gap-gutter-md">
+                <Field label="Código de 6 dígitos">
+                  <input
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    className={cn(inputCls, 'text-center font-mono text-title-lg tracking-[0.5em] py-gutter-md')}
+                  />
+                </Field>
+                <Field label="Nova senha" hint="Mínimo de 8 caracteres">
+                  <input name="newPassword" type="password" required minLength={8} autoComplete="new-password" className={inputCls} />
+                </Field>
+                <Field label="Confirmar nova senha">
+                  <input name="confirm" type="password" required autoComplete="new-password" className={inputCls} />
+                </Field>
+                <button type="submit" disabled={busy || code.length !== 6} className={cn(btnPrimary, 'w-full disabled:opacity-50')}>
+                  {busy ? 'Salvando…' : 'Salvar nova senha'}
+                </button>
+              </form>
+            ) : mode === 'login' ? (
               <form onSubmit={onLogin} className="flex flex-col gap-gutter-md">
                 <Field label="E-mail">
                   <IconInput icon="mail" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" />
@@ -178,8 +367,18 @@ export function AuthScreen() {
                     </button>
                   </div>
                 </Field>
-                <button type="submit" className={cn(btnPrimary, 'w-full')}>
-                  Entrar
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('forgot')
+                    setError('')
+                  }}
+                  className="self-end font-label text-label-lg text-primary-dark dark:text-primary -mt-gutter-sm"
+                >
+                  Esqueci minha senha
+                </button>
+                <button type="submit" disabled={busy} className={cn(btnPrimary, 'w-full disabled:opacity-50')}>
+                  {busy ? 'Entrando…' : 'Entrar'}
                   <Icon name="arrow_forward" className="text-[18px]" />
                 </button>
 
@@ -302,15 +501,15 @@ export function AuthScreen() {
                 )}
 
                 <div className="grid grid-cols-2 gap-gutter-md">
-                  <Field label="Senha">
-                    <input name="password" type="password" required minLength={6} className={inputCls} autoComplete="new-password" />
+                  <Field label="Senha" hint="Mínimo de 8 caracteres">
+                    <input name="password" type="password" required minLength={8} className={inputCls} autoComplete="new-password" />
                   </Field>
                   <Field label="Confirmar">
                     <input name="confirm" type="password" required className={inputCls} autoComplete="new-password" />
                   </Field>
                 </div>
-                <button type="submit" className={cn(btnPrimary, 'w-full')}>
-                  Criar conta
+                <button type="submit" disabled={busy} className={cn(btnPrimary, 'w-full disabled:opacity-50')}>
+                  {busy ? 'Criando conta…' : 'Criar conta e confirmar e-mail'}
                 </button>
               </form>
             )}

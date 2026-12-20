@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 
+import { sendAuthCodeEmail } from '../email'
 import { estimateEtaMin, initialsOf, optimizeOrder, pathDistanceKm } from '../geo'
 import type {
   AppNotification,
@@ -23,6 +24,7 @@ import { db } from './client'
 import { ensureDatabase } from './ensure'
 import { hashPassword, verifyPassword } from './password'
 import {
+  authCodes,
   companies,
   counters,
   customers,
@@ -261,6 +263,9 @@ export async function login(email: string, password: string) {
   if (!user || !verifyPassword(password, user.passwordHash)) {
     throw new DbError('E-mail ou senha inválidos.', 401)
   }
+  if (!user.emailVerifiedAt) {
+    throw new DbError('Confirme seu e-mail para entrar. Enviamos um código para você.', 403)
+  }
   const session: Session = {
     email: user.email,
     name: user.name,
@@ -379,9 +384,141 @@ export async function register(p: RegisterPayload) {
     return userId
   })
 
-  const session: Session = { email, name, role: p.role, companyId, driverId }
-  const { token, expiresAt } = await createSession(result)
-  return { session, token, expiresAt, code }
+  void result
+  const delivery = await issueAuthCode(email, 'verify-email')
+  return { needsVerification: true as const, email, code, ...delivery }
+}
+
+/* ------------------------------------------------------------------ */
+/* Códigos de autenticação por e-mail                                  */
+/* ------------------------------------------------------------------ */
+
+const CODE_TTL_MIN = 10
+const CODE_MAX_ATTEMPTS = 5
+const CODE_MAX_PER_HOUR = 5
+
+const hashCode = (email: string, purpose: string, code: string) =>
+  createHash('sha256').update(`${email}:${purpose}:${code}`).digest('hex')
+
+export async function issueAuthCode(email: string, purpose: 'verify-email' | 'reset-password') {
+  await ensureDatabase()
+  const normalized = email.trim().toLowerCase()
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+  const recent = await db
+    .select({ id: authCodes.id })
+    .from(authCodes)
+    .where(
+      and(
+        eq(authCodes.email, normalized),
+        eq(authCodes.purpose, purpose),
+        sql`${authCodes.createdAt} > ${hourAgo}`,
+      ),
+    )
+  if (recent.length >= CODE_MAX_PER_HOUR) {
+    throw new DbError('Muitos códigos pedidos. Aguarde alguns minutos e tente de novo.', 429)
+  }
+  const code = String(Math.floor(100000 + Math.random() * 900000))
+  await db.insert(authCodes).values({
+    id: randomUUID(),
+    email: normalized,
+    purpose,
+    codeHash: hashCode(normalized, purpose, code),
+    expiresAt: new Date(Date.now() + CODE_TTL_MIN * 60 * 1000).toISOString(),
+  })
+  const delivery = await sendAuthCodeEmail(normalized, code, purpose)
+  return { delivered: delivery.delivered, demoCode: delivery.demoCode }
+}
+
+async function consumeAuthCode(
+  email: string,
+  purpose: 'verify-email' | 'reset-password',
+  code: string,
+) {
+  const normalized = email.trim().toLowerCase()
+  const [row] = await db
+    .select()
+    .from(authCodes)
+    .where(and(eq(authCodes.email, normalized), eq(authCodes.purpose, purpose)))
+    .orderBy(desc(authCodes.createdAt))
+    .limit(1)
+  if (!row || row.consumedAt || new Date(row.expiresAt).getTime() < Date.now()) {
+    throw new DbError('Código expirado. Peça um novo código.', 400)
+  }
+  if (row.attempts >= CODE_MAX_ATTEMPTS) {
+    throw new DbError('Muitas tentativas. Peça um novo código.', 429)
+  }
+  if (row.codeHash !== hashCode(normalized, purpose, code.trim())) {
+    await db
+      .update(authCodes)
+      .set({ attempts: row.attempts + 1 })
+      .where(eq(authCodes.id, row.id))
+    throw new DbError('Código inválido. Confira e tente de novo.', 400)
+  }
+  await db.update(authCodes).set({ consumedAt: now() }).where(eq(authCodes.id, row.id))
+  return normalized
+}
+
+export async function verifyEmail(email: string, code: string) {
+  await ensureDatabase()
+  const normalized = await consumeAuthCode(email, 'verify-email', code)
+  const [user] = await db.select().from(users).where(eq(users.email, normalized)).limit(1)
+  if (!user) throw new DbError('Conta não encontrada.', 404)
+  await db
+    .update(users)
+    .set({ emailVerifiedAt: now(), updatedAt: now() })
+    .where(eq(users.id, user.id))
+  const session: Session = {
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    companyId: user.companyId ?? undefined,
+    driverId: user.driverId ?? undefined,
+  }
+  const { token, expiresAt } = await createSession(user.id)
+  return { session, token, expiresAt }
+}
+
+export async function resendVerificationCode(email: string) {
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email.trim().toLowerCase()))
+    .limit(1)
+  if (!user) throw new DbError('Conta não encontrada.', 404)
+  if (user.emailVerifiedAt) throw new DbError('Este e-mail já foi confirmado.', 400)
+  return issueAuthCode(user.email, 'verify-email')
+}
+
+export async function requestPasswordReset(email: string) {
+  await ensureDatabase()
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email.trim().toLowerCase()))
+    .limit(1)
+  // Não revela se o e-mail existe.
+  if (!user) return { delivered: true }
+  return issueAuthCode(user.email, 'reset-password')
+}
+
+export async function resetPassword(email: string, code: string, newPassword: string) {
+  await ensureDatabase()
+  if (newPassword.length < 8) {
+    throw new DbError('A nova senha deve ter pelo menos 8 caracteres.')
+  }
+  const normalized = await consumeAuthCode(email, 'reset-password', code)
+  const [user] = await db.select().from(users).where(eq(users.email, normalized)).limit(1)
+  if (!user) throw new DbError('Conta não encontrada.', 404)
+  await db
+    .update(users)
+    .set({
+      passwordHash: hashPassword(newPassword),
+      emailVerifiedAt: user.emailVerifiedAt ?? now(),
+      updatedAt: now(),
+    })
+    .where(eq(users.id, user.id))
+  await db.delete(sessions).where(eq(sessions.userId, user.id))
+  return { ok: true }
 }
 
 /* ------------------------------------------------------------------ */

@@ -49,5 +49,9 @@ export const MIGRATION_STATEMENTS: string[] = [
   "CREATE INDEX `users_company_idx` ON `users` (`company_id`);",
   "ALTER TABLE `orders` ADD `payment_status` text DEFAULT 'Pendente' NOT NULL;",
   "ALTER TABLE `orders` ADD `payment_method` text;",
-  "ALTER TABLE `orders` ADD `proof_code` text;"
+  "ALTER TABLE `orders` ADD `proof_code` text;",
+  "CREATE TABLE `auth_codes` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`email` text NOT NULL,\n\t`purpose` text NOT NULL,\n\t`code_hash` text NOT NULL,\n\t`expires_at` text NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`consumed_at` text,\n\t`created_at` text NOT NULL\n);",
+  "CREATE INDEX `auth_codes_email_idx` ON `auth_codes` (`email`,`purpose`,`created_at`);",
+  "ALTER TABLE `users` ADD `email_verified_at` text;",
+  "UPDATE `users` SET `email_verified_at` = `created_at` WHERE `email_verified_at` IS NULL;"
 ]
