@@ -184,7 +184,7 @@ export function Sheet({
   if (!open) return null
   return (
     <div
-      className="fixed inset-0 z-50 bg-secondary/50 flex items-end md:items-center justify-center md:p-gutter-xl"
+      className="fixed inset-0 z-[70] bg-secondary/50 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-gutter-xl"
       onClick={onClose}
     >
       <div

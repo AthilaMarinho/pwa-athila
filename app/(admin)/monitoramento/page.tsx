@@ -3,11 +3,8 @@
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/lib/store'
-import type { IncidentType } from '@/lib/types'
 import { DriverAvatar, RouteMap } from '@/components/sm/shared'
 import { Badge, Chip, EmptyState, Field, Icon, PageTitle, SectionHeader, Sheet, btnPrimary, btnSmall, card, inputCls, mutedText, toast } from '@/components/sm/ui'
-
-const INCIDENT_TYPES: IncidentType[] = ['Atraso no trânsito', 'Problema mecânico', 'Acidente', 'Cliente ausente', 'Endereço não localizado', 'Produto avariado']
 
 export default function MonitoramentoPage() {
   const orders = useApp((s) => s.orders)
@@ -15,8 +12,7 @@ export default function MonitoramentoPage() {
   const routes = useApp((s) => s.routes)
   const incidents = useApp((s) => s.incidents)
   const hydrate = useApp((s) => s.hydrate)
-  const reportIncident = useApp((s) => s.reportIncident)
-  const resolveIncident = useApp((s) => s.resolveIncident)
+    const resolveIncident = useApp((s) => s.resolveIncident)
 
   const [live, setLive] = useState(true)
   const [filter, setFilter] = useState<'Todos' | 'Em rota' | 'Com ocorrência' | 'Disponível'>('Todos')
@@ -51,13 +47,6 @@ export default function MonitoramentoPage() {
   const treatInc = open.find((i) => i.orderId === treatOrderId)
   const freeDrivers = drivers.filter((d) => d.status === 'Disponível' && d.id !== treatInc?.driverId)
 
-  const simulate = () => {
-    const route = activeRoutes[Math.floor(Math.random() * activeRoutes.length)]
-    const pending = route?.orderIds.find((id) => orders.find((o) => o.id === id)?.status === 'Em rota')
-    if (!route || !pending) return toast('Nenhuma rota ativa para simular')
-    reportIncident(pending, route.driverId, INCIDENT_TYPES[Math.floor(Math.random() * INCIDENT_TYPES.length)], 'Ocorrência simulada')
-    toast('Ocorrência simulada registrada')
-  }
 
   const resolve = () => {
     if (!treatOrderId) return
@@ -98,16 +87,6 @@ export default function MonitoramentoPage() {
             onSelectDriver={(id) => setSelected((s) => (s === id ? undefined : id))}
             className="aspect-[9/5]"
           />
-          <div className={cn(card, 'p-gutter-md flex items-center justify-between gap-gutter-md')}>
-            <div className="flex flex-col">
-              <span className="font-title text-title-md text-on-surface dark:text-on-secondary">Simulação rápida</span>
-              <span className={mutedText}>Gere uma ocorrência para testar o fluxo</span>
-            </div>
-            <button type="button" onClick={simulate} className={cn(btnSmall, 'bg-warning-container text-on-warning-container py-gutter-sm')}>
-              <Icon name="bolt" className="text-[16px]" />
-              Simular
-            </button>
-          </div>
 
           <section className="flex flex-col gap-gutter-sm">
             <h2 className="font-label text-label-sm text-on-surface-variant dark:text-primary-container uppercase tracking-wider px-gutter-xs">Histórico de ocorrências</h2>
@@ -156,7 +135,11 @@ export default function MonitoramentoPage() {
                   <div className="flex-1 min-w-0">
                     <p className="font-title text-title-md text-on-surface dark:text-on-secondary truncate">{d.name}</p>
                     <p className={cn(mutedText, 'truncate')}>
-                      {route ? `${route.id} • ${done}/${route.orderIds.length} entregas • ${d.location}` : `${d.status} • ${d.location}`}
+                      {route ? `${route.id} • ${done}/${route.orderIds.length} entregas` : d.status}
+                      {' • '}
+                      {d.lastLocationAt
+                        ? `GPS às ${new Date(d.lastLocationAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+                        : d.location}
                     </p>
                   </div>
                   {inc ? <Badge tone="danger">Ocorrência</Badge> : <Badge tone={route ? 'warning' : 'success'}>{d.status}</Badge>}

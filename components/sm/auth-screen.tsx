@@ -283,7 +283,7 @@ export function AuthScreen() {
                         <input name="cnh" required inputMode="numeric" className={inputCls} placeholder="00000000000" maxLength={14} />
                       </Field>
                     ) : (
-                      <Field label="Código de verificação da empresa" hint="Solicite ao gestor. Demo: SMART-EMP">
+                      <Field label="Código de verificação da empresa" hint="Código fornecido pelo gestor (demonstração: SMART-EMP)">
                         <input name="companyCode" required className={cn(inputCls, 'uppercase font-mono')} placeholder="EMP-XXXX" />
                       </Field>
                     )}
@@ -295,7 +295,7 @@ export function AuthScreen() {
                     <Field label="Loja">
                       <input name="store" defaultValue="Mercado Central" className={inputCls} />
                     </Field>
-                    <Field label="Código convite" hint="Demo: SMART-ADM">
+                    <Field label="Código convite" hint="Código fornecido pela administração (demonstração: SMART-ADM)">
                       <input name="invite" required className={cn(inputCls, 'uppercase font-mono')} />
                     </Field>
                   </div>

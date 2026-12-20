@@ -158,3 +158,53 @@
 .pb-safe {
   padding-bottom: max(env(safe-area-inset-bottom), 4px);
 }
+
+/* Mapa (Leaflet): contém os painéis internos (z-index 400+) dentro do
+   próprio contêiner, para nunca ficar por cima de modais, menus e toasts. */
+.leaflet-container {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  font-family: inherit;
+}
+.leaflet-pane,
+.leaflet-top,
+.leaflet-bottom {
+  z-index: auto;
+}
+.leaflet-control-attribution {
+  font-size: 9px;
+  background: rgba(255, 255, 255, 0.75);
+}
+.leaflet-popup-content-wrapper {
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(20, 45, 39, 0.18);
+}
+.leaflet-popup-content {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 12px 14px;
+}
+
+/* Acabamento profissional */
+::selection {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+:focus-visible {
+  outline: 2px solid var(--color-primary-dark);
+  outline-offset: 2px;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(20, 45, 39, 0.25) transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
