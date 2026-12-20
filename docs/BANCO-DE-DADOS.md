@@ -113,3 +113,19 @@ DATABASE_URL=libsql://seu-banco.turso.io DATABASE_AUTH_TOKEN=seu-token pnpm db:s
   perfis locais de demonstração se a API estiver inacessível (offline).
   Para produção, remova os perfis demo e os códigos `SMART-EMP`/`SMART-ADM`.
 - `driver_locations` já está estruturada, mas o app ainda não grava GPS real.
+
+## Funcionalidades (fase 2)
+
+- **Mapa real** (OpenStreetMap/Leaflet) no painel, monitoramento, rotas e
+  tela do entregador, com paradas numeradas e posição GPS dos entregadores.
+- **GPS**: o entregador liga "Compartilhar GPS" no celular; a posição vai
+  para `driver_locations` e o monitoramento atualiza a cada 10 s.
+- **Prova de entrega e pagamento**: ao concluir, o entregador informa o
+  código do cliente, status e forma de pagamento (colunas em `orders`).
+- **Otimização de rotas no servidor**: rota otimizada reordena as paradas
+  por proximidade, mantendo pedidos de prioridade Alta na frente.
+- **Importação/exportação CSV** de pedidos na tela de Pedidos.
+- **Publicação**: sem `DATABASE_URL`, a produção sobe um banco temporário
+  de demonstração (migrações + seed automáticos na primeira chamada).
+  Para dados definitivos, configure o Turso — as migrações e o seed
+  também rodam automaticamente na primeira chamada.

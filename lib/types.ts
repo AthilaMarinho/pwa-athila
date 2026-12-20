@@ -30,6 +30,9 @@ export interface Order {
   notes?: string
   createdAt: string
   deliveredAt?: string
+  paymentStatus?: 'Pendente' | 'Pago' | 'Na entrega'
+  paymentMethod?: string
+  proofCode?: string
 }
 
 export type DriverStatus = 'Disponível' | 'Em rota' | 'Pausado' | 'Offline'
@@ -49,6 +52,9 @@ export interface Driver {
   cnhVerified: boolean
   location: string
   rating: number
+  lat?: number
+  lng?: number
+  lastLocationAt?: string
 }
 
 export type RouteStatus = 'Planejada' | 'Em rota' | 'Concluída'

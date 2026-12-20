@@ -10,7 +10,11 @@ export async function POST(request: Request) {
     const body = await readJson<Record<string, unknown>>(request)
     requireFields(body, ['orderId'])
     await assertOrderAccess(user, String(body.orderId))
-    await completeStop(String(body.orderId))
+    await completeStop(String(body.orderId), {
+      proofCode: body.proofCode ? String(body.proofCode) : undefined,
+      paymentStatus: body.paymentStatus as 'Pendente' | 'Pago' | 'Na entrega' | undefined,
+      paymentMethod: body.paymentMethod ? String(body.paymentMethod) : undefined,
+    })
     return ok({ ok: true })
   } catch (error) {
     return fail(error)

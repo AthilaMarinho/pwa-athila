@@ -191,6 +191,11 @@ export const orders = sqliteTable(
     deliveryWindow: text('delivery_window').notNull().default(''),
     notes: text('notes'),
     deliveredAt: text('delivered_at'),
+    paymentStatus: text('payment_status', { enum: ['Pendente', 'Pago', 'Na entrega'] })
+      .notNull()
+      .default('Pendente'),
+    paymentMethod: text('payment_method'),
+    proofCode: text('proof_code'),
     cancelledAt: text('cancelled_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
