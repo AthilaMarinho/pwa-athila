@@ -63,10 +63,17 @@ Todas as rotas retornam JSON; erros vêm como `{ "error": "mensagem" }`.
 
 | Rota | Método | Descrição |
 | --- | --- | --- |
-| `/api/health` | GET | Verifica a conexão com o banco |
-| `/api/bootstrap` | GET | Todos os dados no formato que a UI consome |
+| `/api/health` | GET | Público e mínimo: só confirma que a API responde |
+| `/api/bootstrap` | GET | Dados no formato da UI, **com escopo por papel** (admin vê tudo; empresa só os próprios; entregador só os atribuídos a ele) |
 | `/api/auth/login` | POST | Login (cria sessão em cookie httpOnly) |
 | `/api/auth/register` | POST | Cadastro de admin/empresa/entregador |
+| `/api/auth/me` | GET | Sessão atual |
+| `/api/auth/logout` | POST | Encerra a sessão |
+
+Todas as rotas de dados exigem login. Escritas também são limitadas por
+papel: pedidos são criados por admin/empresa (empresa só para si mesma),
+rotas e equipe são do admin, e entregador só altera pedidos/rotas
+atribuídos a ele. Sem login, a API responde `401`; sem permissão, `403`.
 | `/api/orders` | POST | Cria pedido (código `PED-xxxx` automático) |
 | `/api/orders/[id]` | PATCH | Muda o status do pedido |
 | `/api/drivers` | POST | Cadastra entregador |
@@ -102,8 +109,7 @@ DATABASE_URL=libsql://seu-banco.turso.io DATABASE_AUTH_TOKEN=seu-token pnpm db:s
 
 ## Limitações atuais (próximos passos sugeridos)
 
-- As rotas da API ainda não exigem autenticação/autorização por papel —
-  a sessão já existe (cookie + tabela `sessions`), falta validar nas rotas.
-- O login/cadastro da UI ainda valida primeiro no cliente (demo) e sincroniza
-  com a API em segundo plano; o próximo passo é tornar a API a fonte única.
+- O login/cadastro da UI usa a API como fonte principal e só cai para os
+  perfis locais de demonstração se a API estiver inacessível (offline).
+  Para produção, remova os perfis demo e os códigos `SMART-EMP`/`SMART-ADM`.
 - `driver_locations` já está estruturada, mas o app ainda não grava GPS real.

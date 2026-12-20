@@ -2,7 +2,7 @@
 
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { api, apiDelete, apiPatch, apiPost } from './api-client'
+import { api, apiDelete, apiPatch, apiPost, apiResult } from './api-client'
 import { estimateEtaMin, initialsOf, nowTime, pathDistanceKm } from './geo'
 import { seedCompanies, seedDrivers, seedIncidents, seedNotifications, seedOrders, seedRoutes, seedUsers } from './seed'
 import type {
@@ -61,8 +61,8 @@ interface State {
   orderSeq: number
 
   hydrate: (force?: boolean) => Promise<void>
-  login: (email: string, password: string) => Result & { role?: Role }
-  register: (p: RegisterPayload) => Result & { role?: Role; code?: string }
+  login: (email: string, password: string) => Promise<Result & { role?: Role }>
+  register: (p: RegisterPayload) => Promise<Result & { role?: Role; code?: string }>
   logout: () => void
   setTheme: (t: 'light' | 'dark') => void
   resetDemo: () => void
@@ -147,7 +147,21 @@ export const useApp = create<State>()(
         }
       },
 
-      login: (email, password) => {
+      login: async (email, password) => {
+        // API primeiro: é ela que cria a sessão segura (cookie httpOnly).
+        const result = await apiResult<{ session: Session }>('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        })
+        if (result.ok && result.data) {
+          set({ session: result.data.session })
+          await get().hydrate(true)
+          return { ok: true, role: result.data.session.role }
+        }
+        if (!result.unreachable) {
+          return { ok: false, error: result.error ?? 'E-mail ou senha inválidos.' }
+        }
+        // Sem API (offline): fallback para os perfis locais de demonstração.
         const user = get().users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase())
         if (!user || user.password !== password) {
           return { ok: false, error: 'E-mail ou senha inválidos. Use um perfil de demonstração.' }
@@ -155,12 +169,22 @@ export const useApp = create<State>()(
         set({
           session: { email: user.email, name: user.name, role: user.role, companyId: user.companyId, driverId: user.driverId },
         })
-        void apiPost('/api/auth/login', { email, password })
-        void get().hydrate()
         return { ok: true, role: user.role }
       },
 
-      register: (p) => {
+      register: async (p) => {
+        const result = await apiResult<{ session: Session; code?: string }>('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify(p),
+        })
+        if (result.ok && result.data) {
+          set({ session: result.data.session })
+          await get().hydrate(true)
+          return { ok: true, role: p.role, code: result.data.code }
+        }
+        if (!result.unreachable) {
+          return { ok: false, error: result.error ?? 'Não foi possível criar a conta.' }
+        }
         const s = get()
         if (s.users.some((u) => u.email.toLowerCase() === p.email.toLowerCase())) {
           return { ok: false, error: 'Já existe uma conta com este e-mail.' }
@@ -224,11 +248,13 @@ export const useApp = create<State>()(
           users: [...s.users, user],
           session: { email: user.email, name: user.name, role: user.role, companyId: user.companyId, driverId: user.driverId },
         })
-        void apiPost('/api/auth/register', p).then(() => get().hydrate(true))
         return { ok: true, role: p.role, code }
       },
 
-      logout: () => set({ session: null }),
+      logout: () => {
+        void apiPost('/api/auth/logout')
+        set({ session: null })
+      },
       setTheme: (theme) => set({ theme }),
       resetDemo: () => set({ ...initialData() }),
 
