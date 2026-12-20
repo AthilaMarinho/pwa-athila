@@ -3,6 +3,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 
 import { sendAuthCodeEmail } from '../email'
+import { geocodeAddress } from '../geocode'
+import { sendPushToAll } from '../push'
 import { estimateEtaMin, initialsOf, optimizeOrder, pathDistanceKm } from '../geo'
 import type {
   AppNotification,
@@ -33,6 +35,7 @@ import {
   incidents,
   notifications,
   orders,
+  pushSubscriptions,
   orderStatusHistory,
   routes,
   routeStops,
@@ -63,6 +66,7 @@ const toCompany = (c: CompanyRow): Company => ({
   segment: c.segment,
   address: c.address,
   verificationCode: c.verificationCode,
+  pixKey: c.pixKey ?? undefined,
 })
 
 const toDriver = (d: DriverRow): Driver => ({
@@ -103,6 +107,9 @@ const toOrder = (o: OrderRow, companyName: string): Order => ({
   paymentStatus: o.paymentStatus,
   paymentMethod: o.paymentMethod ?? undefined,
   proofCode: o.proofCode ?? undefined,
+  lat: o.lat ?? undefined,
+  lng: o.lng ?? undefined,
+  trackingToken: o.trackingToken ?? undefined,
 })
 
 const toRoute = (r: RouteRow, orderIds: string[]): DeliveryRoute => ({
@@ -228,6 +235,7 @@ export async function getBootstrap(user?: AuthUser) {
 
 export async function pushNotification(title: string, meta: string, tone: Tone, role?: Role) {
   await db.insert(notifications).values({ id: uid('N'), title, meta, tone, role: role ?? null })
+  void sendPushToAll(title, meta).catch(() => {})
 }
 
 export async function markAllNotificationsRead(user?: AuthUser) {
@@ -550,6 +558,7 @@ async function nextOrderCode(tx: typeof db): Promise<string> {
 }
 
 export async function createOrder(input: NewOrderInput): Promise<Order> {
+  const coords = await geocodeAddress(input.address, input.neighborhood)
   const order = await db.transaction(async (tx) => {
     const [company] = input.companyId
       ? await tx.select().from(companies).where(eq(companies.id, input.companyId)).limit(1)
@@ -596,6 +605,9 @@ export async function createOrder(input: NewOrderInput): Promise<Order> {
         valueCents: Math.round(input.value * 100),
         deliveryWindow: input.window,
         notes: input.notes ?? null,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
+        trackingToken: randomBytes(16).toString('hex'),
       })
       .returning()
     await tx.insert(orderStatusHistory).values({ orderId: id, fromStatus: null, toStatus: 'Pendente' })
@@ -1068,4 +1080,149 @@ export async function exportOrdersCsv(user: AuthUser): Promise<string> {
     ].map(esc).join(';'),
   )
   return [header, ...rows].join('\n')
+}
+
+/* ------------------------------------------------------------------ */
+/* Rastreio público, perfil, push e relatórios                          */
+/* ------------------------------------------------------------------ */
+
+export async function getPublicTracking(token: string) {
+  await ensureDatabase()
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.trackingToken, token))
+    .limit(1)
+  if (!order) throw new DbError('Pedido não encontrado.', 404)
+  const [company] = await db
+    .select()
+    .from(companies)
+    .where(eq(companies.id, order.companyId))
+    .limit(1)
+  const driver = order.driverId
+    ? (await db.select().from(drivers).where(eq(drivers.id, order.driverId)).limit(1))[0]
+    : undefined
+  const location = order.driverId
+    ? (
+        await db
+          .select()
+          .from(driverLocations)
+          .where(eq(driverLocations.driverId, order.driverId))
+          .orderBy(desc(driverLocations.recordedAt))
+          .limit(1)
+      )[0]
+    : undefined
+  return {
+    id: order.id,
+    customer: order.customerName,
+    neighborhood: order.neighborhood,
+    status: order.status,
+    window: order.deliveryWindow,
+    companyName: company?.name ?? '',
+    driverName: driver?.name,
+    driverLat: order.status === 'Em rota' ? location?.lat : undefined,
+    driverLng: order.status === 'Em rota' ? location?.lng : undefined,
+    lat: order.lat ?? undefined,
+    lng: order.lng ?? undefined,
+    deliveredAt: order.deliveredAt ?? undefined,
+    createdAt: order.createdAt,
+  }
+}
+
+export async function updateProfile(
+  user: AuthUser,
+  data: { name?: string; phone?: string; pixKey?: string },
+) {
+  await db
+    .update(users)
+    .set({
+      name: data.name?.trim() || undefined,
+      phone: data.phone?.trim(),
+      updatedAt: now(),
+    })
+    .where(eq(users.id, user.id))
+  if (data.pixKey !== undefined && user.companyId) {
+    await db
+      .update(companies)
+      .set({ pixKey: data.pixKey.trim() || null, updatedAt: now() })
+      .where(eq(companies.id, user.companyId))
+  }
+  if (user.driverId && (data.name || data.phone)) {
+    await db
+      .update(drivers)
+      .set({
+        name: data.name?.trim() || undefined,
+        phone: data.phone?.trim(),
+        updatedAt: now(),
+      })
+      .where(eq(drivers.id, user.driverId))
+  }
+  return { ok: true }
+}
+
+export async function changePassword(user: AuthUser, current: string, next: string) {
+  const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
+  if (!row || !verifyPassword(current, row.passwordHash)) {
+    throw new DbError('Senha atual incorreta.', 401)
+  }
+  if (next.length < 8) throw new DbError('A nova senha deve ter pelo menos 8 caracteres.')
+  await db
+    .update(users)
+    .set({ passwordHash: hashPassword(next), updatedAt: now() })
+    .where(eq(users.id, user.id))
+  return { ok: true }
+}
+
+export async function savePushSubscription(
+  user: AuthUser,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+) {
+  await db
+    .insert(pushSubscriptions)
+    .values({
+      id: randomUUID(),
+      userId: user.id,
+      endpoint: subscription.endpoint,
+      p256dh: subscription.keys.p256dh,
+      auth: subscription.keys.auth,
+    })
+    .onConflictDoUpdate({
+      target: pushSubscriptions.endpoint,
+      set: { userId: user.id, p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+    })
+  return { ok: true }
+}
+
+export async function getReports(user: AuthUser) {
+  const data = await getBootstrap(user)
+  const delivered = data.orders.filter((o) => o.status === 'Entregue')
+  const byDay = new Map<string, number>()
+  for (const order of delivered) {
+    const day = (order.deliveredAt ?? order.createdAt).slice(0, 10)
+    byDay.set(day, (byDay.get(day) ?? 0) + 1)
+  }
+  const byDriver = data.drivers
+    .map((driver) => ({
+      name: driver.name,
+      delivered: delivered.filter((o) => o.driverId === driver.id).length,
+      incidents: data.incidents.filter((i) => i.driverId === driver.id).length,
+    }))
+    .sort((a, b) => b.delivered - a.delivered)
+  const revenue = delivered.reduce((sum, o) => sum + o.value, 0)
+  const paid = data.orders
+    .filter((o) => o.paymentStatus === 'Pago')
+    .reduce((sum, o) => sum + o.value, 0)
+  return {
+    totalOrders: data.orders.length,
+    delivered: delivered.length,
+    openIncidents: data.incidents.filter((i) => i.status === 'Aberta').length,
+    totalIncidents: data.incidents.length,
+    revenue,
+    paid,
+    byDay: [...byDay.entries()].sort().slice(-14).map(([day, count]) => ({ day, count })),
+    byDriver,
+    byStatus: ['Pendente', 'Pronto para envio', 'Em rota', 'Com ocorrência', 'Entregue', 'Cancelado'].map(
+      (status) => ({ status, count: data.orders.filter((o) => o.status === status).length }),
+    ),
+  }
 }

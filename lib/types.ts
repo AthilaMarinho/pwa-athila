@@ -33,6 +33,9 @@ export interface Order {
   paymentStatus?: 'Pendente' | 'Pago' | 'Na entrega'
   paymentMethod?: string
   proofCode?: string
+  lat?: number
+  lng?: number
+  trackingToken?: string
 }
 
 export type DriverStatus = 'Disponível' | 'Em rota' | 'Pausado' | 'Offline'
@@ -110,6 +113,7 @@ export interface Company {
   segment: string
   address: string
   verificationCode: string
+  pixKey?: string
 }
 
 export interface User {

@@ -30,6 +30,7 @@ export const companies = sqliteTable(
     segment: text('segment').notNull().default('Supermercado'),
     address: text('address').notNull().default(''),
     verificationCode: text('verification_code').notNull(),
+    pixKey: text('pix_key'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -197,6 +198,9 @@ export const orders = sqliteTable(
       .default('Pendente'),
     paymentMethod: text('payment_method'),
     proofCode: text('proof_code'),
+    lat: real('lat'),
+    lng: real('lng'),
+    trackingToken: text('tracking_token'),
     cancelledAt: text('cancelled_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -311,6 +315,7 @@ export const driverLocations = sqliteTable(
     lat: real('lat').notNull(),
     lng: real('lng').notNull(),
     label: text('label'),
+    accuracy: real('accuracy'),
     recordedAt: text('recorded_at').notNull().$defaultFn(() => new Date().toISOString()),
   },
   (t) => [index('driver_locations_driver_idx').on(t.driverId, t.recordedAt)],
@@ -346,4 +351,20 @@ export const authCodes = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => [index('auth_codes_email_idx').on(t.email, t.purpose, t.createdAt)],
+)
+
+/** Assinaturas de notificação push (Web Push) por usuário/dispositivo. */
+export const pushSubscriptions = sqliteTable(
+  'push_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('push_subscriptions_endpoint_unique').on(t.endpoint)],
 )

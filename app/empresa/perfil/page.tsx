@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountSettings } from '@/components/sm/account-settings'
 import { useApp } from '@/lib/store'
 import { ProfilePanel } from '@/components/sm/profile-panel'
 import { Icon, PageTitle, toast } from '@/components/sm/ui'
@@ -38,6 +39,7 @@ export default function PerfilEmpresaPage() {
           )
         }
       />
+      <AccountSettings showPixKey />
     </>
   )
 }

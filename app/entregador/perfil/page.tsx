@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountSettings } from '@/components/sm/account-settings'
 import { useApp } from '@/lib/store'
 import { ProfilePanel } from '@/components/sm/profile-panel'
 import { Badge, PageTitle } from '@/components/sm/ui'
@@ -22,6 +23,7 @@ export default function PerfilEntregadorPage() {
           ['CNH', <Badge key="cnh" tone={driver?.cnhVerified ? 'success' : 'warning'}>{driver?.cnhVerified ? 'Verificada' : 'Pendente'}</Badge>],
         ]}
       />
+      <AccountSettings />
     </>
   )
 }

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/lib/store'
+import { AccountSettings } from '@/components/sm/account-settings'
 import { InstallButton } from '@/components/sm/pwa'
 import { Icon, PageTitle, Switch, card, mutedText, toast } from '@/components/sm/ui'
 
@@ -19,6 +20,7 @@ export default function MaisPage() {
     { href: '/monitoramento', icon: 'radar', title: 'Monitoramento ao vivo', desc: 'Mapa, frota e ocorrências em tempo real' },
     { href: '/rotas', icon: 'alt_route', title: 'Planejar rotas', desc: 'Otimização por prioridade e distância' },
     { href: '/equipe', icon: 'badge', title: 'Gestão da equipe', desc: 'Status, veículos e contatos' },
+    { href: '/relatorios', icon: 'bar_chart', title: 'Relatórios', desc: 'Entregas, faturamento e desempenho' },
   ]
 
   return (
@@ -40,6 +42,8 @@ export default function MaisPage() {
           </Link>
         ))}
       </div>
+
+      <AccountSettings />
 
       <section className={cn(card, 'divide-y divide-border dark:divide-on-surface-variant')}>
         <div className="p-gutter-md flex items-center justify-between gap-gutter-md">

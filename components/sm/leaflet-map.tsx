@@ -74,22 +74,32 @@ export default function LeafletMap({
         const stops = route.orderIds
           .map((id) => orders.find((o) => o.id === id))
           .filter((o): o is Order => Boolean(o))
+        const stopPoint = (o: Order): [number, number] =>
+          o.lat != null && o.lng != null ? [o.lat, o.lng] : (() => { const p = latLngFor(o.neighborhood); return [p.lat, p.lng] })()
         const points: [number, number][] = [
           [ORIGIN_LATLNG.lat, ORIGIN_LATLNG.lng],
-          ...stops.map((o) => {
-            const p = latLngFor(o.neighborhood)
-            return [p.lat, p.lng] as [number, number]
-          }),
+          ...stops.map(stopPoint),
         ]
         bounds.push(...points)
-        L.polyline(points, {
+        const line = L.polyline(points, {
           color,
           weight: selectedDriverId === route.driverId ? 5 : 3,
           dashArray: route.status === 'Planejada' ? '6 6' : undefined,
           opacity: selectedDriverId && selectedDriverId !== route.driverId ? 0.35 : 0.9,
         }).addTo(layer)
+        if (points.length > 1) {
+          const coords = points.map(([lat, lng]) => `${lng},${lat}`).join(';')
+          fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`)
+            .then((r) => r.json())
+            .then((data) => {
+              const geometry = data?.routes?.[0]?.geometry?.coordinates as [number, number][] | undefined
+              if (geometry?.length) line.setLatLngs(geometry.map(([lng, lat]) => [lat, lng]))
+            })
+            .catch(() => {})
+        }
         stops.forEach((order, idx) => {
-          const p = latLngFor(order.neighborhood)
+          const [plat, plng] = stopPoint(order)
+          const p = { lat: plat, lng: plng }
           const bg =
             order.status === 'Entregue' ? '#16A36A' : order.status === 'Com ocorrência' ? '#E45757' : '#142D27'
           L.marker([p.lat, p.lng], { icon: pin(String(idx + 1), bg, 22) })
@@ -104,7 +114,10 @@ export default function LeafletMap({
         .map((id) => orders.find((o) => o.id === id))
         .filter((o): o is Order => Boolean(o))
       highlighted.forEach((order) => {
-        const p = latLngFor(order.neighborhood)
+        const p =
+          order.lat != null && order.lng != null
+            ? { lat: order.lat, lng: order.lng }
+            : latLngFor(order.neighborhood)
         bounds.push([p.lat, p.lng])
         L.marker([p.lat, p.lng], { icon: pin('•', '#D97706', 20) })
           .bindPopup(`<b>${order.id}</b> — ${order.neighborhood}`)
