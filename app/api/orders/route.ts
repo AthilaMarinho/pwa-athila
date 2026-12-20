@@ -1,10 +1,12 @@
 import { fail, ok, readJson, requireFields } from '@/lib/api-helpers'
+import { requireUser } from '@/lib/db/auth'
 import { createOrder, type NewOrderInput } from '@/lib/db/services'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request) {
   try {
+    const user = await requireUser(request, ['admin', 'company'])
     const body = await readJson<Record<string, unknown>>(request)
     requireFields(body, ['customer', 'address', 'neighborhood'])
     const order = await createOrder({
@@ -18,7 +20,13 @@ export async function POST(request: Request) {
       value: Number(body.value ?? 0),
       window: String(body.window ?? ''),
       notes: body.notes ? String(body.notes) : undefined,
-      companyId: body.companyId ? String(body.companyId) : undefined,
+      // Empresa só cria pedidos para si mesma.
+      companyId:
+        user.role === 'company'
+          ? user.companyId
+          : body.companyId
+            ? String(body.companyId)
+            : undefined,
     })
     return ok({ order }, 201)
   } catch (error) {

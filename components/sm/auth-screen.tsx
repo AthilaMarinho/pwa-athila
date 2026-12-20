@@ -43,23 +43,23 @@ export function AuthScreen() {
     if (hydrated && session && !companyCode) router.replace(ROLE_HOME[session.role])
   }, [hydrated, session, router, companyCode])
 
-  const onLogin = (e: FormEvent) => {
+  const onLogin = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    const r = login(email, password)
+    const r = await login(email, password)
     if (!r.ok) return setError(r.error)
     toast('Bem-vindo de volta!')
   }
 
-  const pickDemo = (demoEmail: string) => {
+  const pickDemo = async (demoEmail: string) => {
     setEmail(demoEmail)
     setPassword('123456')
     setError('')
-    const r = login(demoEmail, '123456')
+    const r = await login(demoEmail, '123456')
     if (r.ok) toast('Entrando com perfil de demonstração')
   }
 
-  const onRegister = (e: FormEvent<HTMLFormElement>) => {
+  const onRegister = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setError('')
     const f = new FormData(e.currentTarget)
@@ -87,7 +87,7 @@ export function AuthScreen() {
     if (role === 'delivery' && employment === 'autonomous' && payload.cnhNumber!.length !== 11) {
       return setError('Informe os 11 dígitos da CNH para verificação.')
     }
-    const r = register(payload)
+    const r = await register(payload)
     if (!r.ok) return setError(r.error)
     if (r.code) setCompanyCode(r.code)
     else toast('Conta criada com sucesso!')

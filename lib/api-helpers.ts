@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 
-import { DbError } from './db/services'
+import { SESSION_COOKIE } from './db/auth'
+import { DbError } from './db/errors'
+
+export { SESSION_COOKIE }
 
 export const ok = (data: unknown, status = 200) => NextResponse.json(data, { status })
 
@@ -30,8 +33,6 @@ export function requireFields(body: Record<string, unknown>, fields: string[]) {
     }
   }
 }
-
-export const SESSION_COOKIE = 'smartmarket_session'
 
 export function sessionCookie(token: string, expiresAt: string) {
   return {

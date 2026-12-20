@@ -25,3 +25,31 @@ export const apiPatch = <T>(path: string, body: unknown) =>
   api<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
 
 export const apiDelete = <T>(path: string) => api<T>(path, { method: 'DELETE' })
+
+export interface ApiResult<T> {
+  ok: boolean
+  status: number
+  data: T | null
+  error?: string
+  /** true quando a API nem respondeu (offline/servidor fora) */
+  unreachable?: boolean
+}
+
+/** Como `api`, mas distingue erro da API (401/403...) de falha de rede. */
+export async function apiResult<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
+  try {
+    const response = await fetch(path, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    })
+    const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null
+    return {
+      ok: response.ok,
+      status: response.status,
+      data: response.ok ? data : null,
+      error: data?.error,
+    }
+  } catch {
+    return { ok: false, status: 0, data: null, unreachable: true }
+  }
+}

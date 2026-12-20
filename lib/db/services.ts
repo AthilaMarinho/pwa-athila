@@ -18,6 +18,7 @@ import type {
   Tone,
   Vehicle,
 } from '../types'
+import type { AuthUser } from './auth'
 import { db } from './client'
 import { hashPassword, verifyPassword } from './password'
 import {
@@ -41,13 +42,8 @@ import {
   type RouteRow,
 } from './schema'
 
-export class DbError extends Error {
-  status: number
-  constructor(message: string, status = 400) {
-    super(message)
-    this.status = status
-  }
-}
+export { DbError } from './errors'
+import { DbError } from './errors'
 
 const now = () => new Date().toISOString()
 const uid = (p: string) => `${p}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
@@ -140,7 +136,7 @@ const toNotification = (n: NotificationRow): AppNotification => ({
 /* Leitura geral (bootstrap da UI)                                     */
 /* ------------------------------------------------------------------ */
 
-export async function getBootstrap() {
+export async function getBootstrap(user?: AuthUser) {
   const [companyRows, driverRows, orderRows, routeRows, stopRows, incidentRows, notificationRows] =
     await Promise.all([
       db.select().from(companies),
@@ -156,6 +152,38 @@ export async function getBootstrap() {
       db.select().from(notifications).orderBy(desc(notifications.createdAt)).limit(30),
     ])
 
+  // Escopo por papel: admin vê tudo; empresa vê só os próprios dados;
+  // entregador vê só o que está atribuído a ele.
+  let scopedCompanies = companyRows
+  let scopedDrivers = driverRows
+  let scopedOrders = orderRows
+  let scopedRoutes = routeRows
+  let scopedIncidents = incidentRows
+  let scopedNotifications = notificationRows
+  if (user?.role === 'company') {
+    scopedOrders = orderRows.filter((o) => o.companyId === user.companyId)
+    const orderIds = new Set(scopedOrders.map((o) => o.id))
+    const routeIds = new Set(scopedOrders.map((o) => o.routeId).filter(Boolean))
+    scopedCompanies = companyRows.filter((c) => c.id === user.companyId)
+    scopedDrivers = driverRows.filter(
+      (d) => d.companyId === user.companyId || scopedOrders.some((o) => o.driverId === d.id),
+    )
+    scopedRoutes = routeRows.filter((r) => routeIds.has(r.id))
+    scopedIncidents = incidentRows.filter((i) => orderIds.has(i.orderId))
+    scopedNotifications = notificationRows.filter((n) => !n.role || n.role === 'company')
+  } else if (user?.role === 'delivery') {
+    scopedOrders = orderRows.filter((o) => o.driverId === user.driverId)
+    const orderIds = new Set(scopedOrders.map((o) => o.id))
+    scopedRoutes = routeRows.filter((r) => r.driverId === user.driverId)
+    scopedDrivers = driverRows.filter((d) => d.id === user.driverId)
+    const companyIds = new Set(scopedOrders.map((o) => o.companyId))
+    scopedCompanies = companyRows.filter((c) => companyIds.has(c.id) || c.id === user.companyId)
+    scopedIncidents = incidentRows.filter(
+      (i) => i.driverId === user.driverId || orderIds.has(i.orderId),
+    )
+    scopedNotifications = notificationRows.filter((n) => !n.role || n.role === 'delivery')
+  }
+
   const companyName = new Map(companyRows.map((c) => [c.id, c.name]))
   const stopsByRoute = new Map<string, string[]>()
   for (const s of stopRows) {
@@ -169,12 +197,12 @@ export async function getBootstrap() {
   }, 1000)
 
   return {
-    companies: companyRows.map(toCompany),
-    drivers: driverRows.map(toDriver),
-    orders: orderRows.map((o) => toOrder(o, companyName.get(o.companyId) ?? '')),
-    routes: routeRows.map((r) => toRoute(r, stopsByRoute.get(r.id) ?? [])),
-    incidents: incidentRows.map(toIncident),
-    notifications: notificationRows.map(toNotification),
+    companies: scopedCompanies.map(toCompany),
+    drivers: scopedDrivers.map(toDriver),
+    orders: scopedOrders.map((o) => toOrder(o, companyName.get(o.companyId) ?? '')),
+    routes: scopedRoutes.map((r) => toRoute(r, stopsByRoute.get(r.id) ?? [])),
+    incidents: scopedIncidents.map(toIncident),
+    notifications: scopedNotifications.map(toNotification),
     orderSeq: maxOrderSeq + 1,
   }
 }
@@ -183,11 +211,13 @@ export async function pushNotification(title: string, meta: string, tone: Tone, 
   await db.insert(notifications).values({ id: uid('N'), title, meta, tone, role: role ?? null })
 }
 
-export async function markAllNotificationsRead() {
-  await db
-    .update(notifications)
-    .set({ readAt: now() })
-    .where(sql`${notifications.readAt} is null`)
+export async function markAllNotificationsRead(user?: AuthUser) {
+  const unread = sql`${notifications.readAt} is null`
+  const scope =
+    user && user.role !== 'admin'
+      ? and(unread, sql`(${notifications.role} is null or ${notifications.role} = ${user.role})`)
+      : unread
+  await db.update(notifications).set({ readAt: now() }).where(scope)
 }
 
 /* ------------------------------------------------------------------ */
@@ -732,4 +762,32 @@ export async function resolveIncident(
   })
 
   await pushNotification(`Ocorrência resolvida em ${orderId}`, detail, 'success')
+}
+
+/* ------------------------------------------------------------------ */
+/* Autorização por registro (escopo empresa/entregador)                */
+/* ------------------------------------------------------------------ */
+
+export async function assertOrderAccess(user: AuthUser, orderId: string) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1)
+  if (!order) throw new DbError('Pedido não encontrado.', 404)
+  if (user.role === 'company' && order.companyId !== user.companyId) {
+    throw new DbError('Seu perfil não tem permissão para este pedido.', 403)
+  }
+  if (user.role === 'delivery' && order.driverId !== user.driverId) {
+    throw new DbError('Seu perfil não tem permissão para este pedido.', 403)
+  }
+  return order
+}
+
+export async function assertRouteAccess(user: AuthUser, routeId: string) {
+  const [route] = await db.select().from(routes).where(eq(routes.id, routeId)).limit(1)
+  if (!route) throw new DbError('Rota não encontrada.', 404)
+  if (user.role === 'delivery' && route.driverId !== user.driverId) {
+    throw new DbError('Seu perfil não tem permissão para esta rota.', 403)
+  }
+  if (user.role === 'company') {
+    throw new DbError('Seu perfil não tem permissão para esta rota.', 403)
+  }
+  return route
 }
