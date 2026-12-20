@@ -37,3 +37,4 @@ local.db
 .env.local
 
 !.env.example
+.env
