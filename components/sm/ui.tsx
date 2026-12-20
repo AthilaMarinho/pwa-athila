@@ -19,7 +19,7 @@ export function Icon({ name, className, filled }: { name: string; className?: st
 }
 
 export const card =
-  'bg-surface border border-border rounded-lg shadow-sm dark:bg-on-background dark:border-on-surface-variant'
+  'bg-surface border border-border rounded-xl shadow-[0_1px_2px_rgba(20,45,39,0.05),0_4px_16px_rgba(20,45,39,0.04)] dark:bg-on-background dark:border-on-surface-variant'
 
 export const inputCls =
   'w-full rounded-md border border-border bg-surface px-gutter-md py-gutter-sm text-body-md text-on-surface placeholder:text-neutral-40 focus:border-primary-dark focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change dark:bg-on-background dark:text-on-secondary dark:border-on-surface-variant'

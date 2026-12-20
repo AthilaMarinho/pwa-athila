@@ -30,6 +30,7 @@ export default function LeafletMap({
   const layerRef = useRef<unknown>(null)
   const propsRef = useRef({ routes, orders, drivers, selectedDriverId, highlightOrderIds })
   propsRef.current = { routes, orders, drivers, selectedDriverId, highlightOrderIds }
+  const fittedRef = useRef(false)
   const onSelectRef = useRef(onSelectDriver)
   onSelectRef.current = onSelectDriver
 
@@ -40,10 +41,23 @@ export default function LeafletMap({
       await import('leaflet/dist/leaflet.css')
       if (cancelled || !containerRef.current || mapRef.current) return
       const map = L.map(containerRef.current, { scrollWheelZoom: false })
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap',
         maxZoom: 19,
       }).addTo(map)
+      let tileErrors = 0
+      tiles.on('tileerror', () => {
+        tileErrors += 1
+        if (tileErrors === 6) {
+          map.removeLayer(tiles)
+          L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap &copy; CARTO',
+            maxZoom: 19,
+          }).addTo(map)
+        }
+      })
+      requestAnimationFrame(() => map.invalidateSize())
+      setTimeout(() => map.invalidateSize(), 350)
       mapRef.current = map
       layerRef.current = L.layerGroup().addTo(map)
       draw(L)
@@ -142,8 +156,11 @@ export default function LeafletMap({
           marker.on('click', () => onSelectRef.current?.(driver.id))
         })
 
-      if (bounds.length > 1) map.fitBounds(bounds, { padding: [24, 24] })
-      else map.setView([ORIGIN_LATLNG.lat, ORIGIN_LATLNG.lng], 13)
+      if (!fittedRef.current) {
+        fittedRef.current = true
+        if (bounds.length > 1) map.fitBounds(bounds, { padding: [24, 24] })
+        else map.setView([ORIGIN_LATLNG.lat, ORIGIN_LATLNG.lng], 13)
+      }
     }
 
     void init()

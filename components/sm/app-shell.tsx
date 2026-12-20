@@ -137,13 +137,15 @@ function BottomNav({ items, pathname }: { items: NavItem[]; pathname: string }) 
             href={it.href}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 py-gutter-xs',
+              'flex flex-col items-center justify-center gap-0.5 py-gutter-xs rounded-lg transition-colors duration-state-change',
               active
                 ? 'text-primary-dark dark:text-primary'
                 : 'text-neutral-40 dark:text-primary-container hover:text-on-surface dark:hover:text-on-secondary',
             )}
           >
-            <Icon name={it.icon} filled={active} className="text-[22px]" />
+            <span className={cn('flex items-center justify-center w-12 h-7 rounded-full transition-colors duration-state-change', active && 'bg-primary-container dark:bg-primary-dark')}>
+              <Icon name={it.icon} filled={active} className="text-[22px]" />
+            </span>
             <span className="font-label text-label-sm">{it.label}</span>
           </Link>
         )
@@ -195,7 +197,7 @@ function Header({ role }: { role: Role }) {
 
   return (
     <>
-      <header className="sticky top-0 z-20 bg-surface border-b border-border dark:bg-on-background dark:border-on-surface-variant">
+      <header className="sticky top-0 z-20 bg-surface/90 backdrop-blur-md border-b border-border dark:bg-on-background/90 dark:border-on-surface-variant">
         <div className="w-full max-w-md md:max-w-3xl lg:max-w-6xl mx-auto px-page-margin lg:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-md">
           <div className="flex items-center gap-gutter-sm min-w-0">
             <div className="w-9 h-9 rounded-md bg-secondary text-on-secondary flex items-center justify-center shrink-0 lg:hidden">
