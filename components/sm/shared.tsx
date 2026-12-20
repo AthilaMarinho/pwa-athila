@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import dynamic from 'next/dynamic'
 import { cn } from '@/lib/utils'
 import { NEIGHBORHOOD_NAMES, ORIGIN, ORIGIN_NAME, formatBRL, pointFor, type Point } from '@/lib/geo'
+import { pixPayload } from '@/lib/pix'
 import { useApp, type NewOrder } from '@/lib/store'
 import type { DeliveryRoute, Driver, Order, Priority, ProductType } from '@/lib/types'
-import { Badge, Field, Icon, Segmented, btnPrimary, card, inputCls, mutedText, statusTone } from './ui'
+import { Badge, Field, Icon, Segmented, btnPrimary, btnSmall, card, inputCls, mutedText, statusTone, toast } from './ui'
 
 const LeafletMap = dynamic(() => import('./leaflet-map'), {
   ssr: false,
@@ -235,7 +236,77 @@ export function OrderDetail({ order, drivers }: { order: Order; drivers: Driver[
           {order.notes}
         </div>
       )}
+      <OrderActions order={order} />
     </dl>
+  )
+}
+
+function OrderActions({ order }: { order: Order }) {
+  const companies = useApp((s) => s.companies)
+  const company = companies.find((c) => c.id === order.companyId)
+  const [qr, setQr] = useState<string | null>(null)
+  const payload =
+    company?.pixKey && order.paymentStatus !== 'Pago'
+      ? pixPayload({
+          pixKey: company.pixKey,
+          merchantName: company.name,
+          amount: order.value,
+          txid: order.id,
+        })
+      : null
+
+  useEffect(() => {
+    if (!payload) return
+    let active = true
+    import('qrcode')
+      .then((QRCode) => QRCode.toDataURL(payload, { width: 220, margin: 1 }))
+      .then((url) => active && setQr(url))
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [payload])
+
+  const trackingUrl = order.trackingToken
+    ? `${window.location.origin}/rastreio/${order.trackingToken}`
+    : null
+
+  return (
+    <div className="flex flex-col gap-gutter-sm pt-gutter-sm">
+      {trackingUrl && (
+        <button
+          type="button"
+          className={cn(btnSmall, 'border border-border py-gutter-sm')}
+          onClick={() => {
+            navigator.clipboard?.writeText(trackingUrl).catch(() => {})
+            toast('Link de rastreio copiado')
+          }}
+        >
+          <Icon name="link" className="text-[16px]" />
+          Copiar link de rastreio do cliente
+        </button>
+      )}
+      {payload && (
+        <div className="flex flex-col items-center gap-gutter-sm p-gutter-md rounded-md bg-surface-container-low dark:bg-secondary border border-border dark:border-on-surface-variant">
+          <span className="font-title text-title-md">Cobrar via Pix — {formatBRL(order.value)}</span>
+          {qr && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={qr} alt="QR Code Pix do pedido" width={180} height={180} className="rounded-md bg-white p-2" />
+          )}
+          <button
+            type="button"
+            className={cn(btnSmall, 'border border-border py-gutter-sm')}
+            onClick={() => {
+              navigator.clipboard?.writeText(payload).catch(() => {})
+              toast('Pix copia e cola copiado')
+            }}
+          >
+            <Icon name="content_copy" className="text-[16px]" />
+            Copiar Pix copia e cola
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 

@@ -53,5 +53,13 @@ export const MIGRATION_STATEMENTS: string[] = [
   "CREATE TABLE `auth_codes` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`email` text NOT NULL,\n\t`purpose` text NOT NULL,\n\t`code_hash` text NOT NULL,\n\t`expires_at` text NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`consumed_at` text,\n\t`created_at` text NOT NULL\n);",
   "CREATE INDEX `auth_codes_email_idx` ON `auth_codes` (`email`,`purpose`,`created_at`);",
   "ALTER TABLE `users` ADD `email_verified_at` text;",
-  "UPDATE `users` SET `email_verified_at` = `created_at` WHERE `email_verified_at` IS NULL;"
+  "UPDATE `users` SET `email_verified_at` = `created_at` WHERE `email_verified_at` IS NULL;",
+  "CREATE TABLE `push_subscriptions` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`endpoint` text NOT NULL,\n\t`p256dh` text NOT NULL,\n\t`auth` text NOT NULL,\n\t`created_at` text NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+  "CREATE UNIQUE INDEX `push_subscriptions_endpoint_unique` ON `push_subscriptions` (`endpoint`);",
+  "ALTER TABLE `companies` ADD `pix_key` text;",
+  "ALTER TABLE `driver_locations` ADD `accuracy` real;",
+  "ALTER TABLE `orders` ADD `lat` real;",
+  "ALTER TABLE `orders` ADD `lng` real;",
+  "ALTER TABLE `orders` ADD `tracking_token` text;",
+  "UPDATE `orders` SET `tracking_token` = lower(hex(randomblob(16))) WHERE `tracking_token` IS NULL;"
 ]
