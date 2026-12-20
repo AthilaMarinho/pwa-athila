@@ -5,7 +5,8 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { sendAuthCodeEmail } from '../email'
 import { geocodeAddress } from '../geocode'
 import { sendPushToAll } from '../push'
-import { estimateEtaMin, initialsOf, optimizeOrder, pathDistanceKm } from '../geo'
+import { ORIGIN_LATLNG, estimateEtaMin, initialsOf, latLngFor, optimizeOrder, pathDistanceKm } from '../geo'
+import { optimizeTrip } from '../routing'
 import type {
   AppNotification,
   Company,
@@ -700,13 +701,30 @@ export async function createRoute(driverId: number, orderIds: string[], optimize
   const weight = selected.reduce((sum, o) => sum + o.weightKg, 0)
   if (weight > driver.capacityKg) throw new DbError('Capacidade do veículo excedida.')
 
-  const ordered = optimized
+  let ordered = optimized
     ? optimizeOrder(selected)
     : orderIds.map((id) => selected.find((o) => o.id === id)!)
+  let tripDistanceKm: number | undefined
+  let tripEtaMin: number | undefined
+  if (optimized) {
+    // Reordena pelas ruas (tempo real de direção) quando o OSRM responde
+    const trip = await optimizeTrip(
+      ORIGIN_LATLNG,
+      ordered.map((o) => {
+        const point = o.lat != null && o.lng != null ? { lat: o.lat, lng: o.lng } : latLngFor(o.neighborhood)
+        return { item: o, ...point }
+      }),
+    )
+    if (trip) {
+      ordered = trip.ordered
+      tripDistanceKm = trip.distanceKm
+      tripEtaMin = trip.etaMin
+    }
+  }
   const orderedIds = ordered.map((o) => o.id)
   const hoods = [...new Set(ordered.map((o) => o.neighborhood))].slice(0, 2)
   const stops = ordered.map((o) => o.neighborhood)
-  const distanceKm = pathDistanceKm(stops)
+  const distanceKm = tripDistanceKm ?? pathDistanceKm(stops)
 
   const route = await db.transaction(async (tx) => {
     const existing = await tx.select({ id: routes.id }).from(routes)
@@ -720,7 +738,7 @@ export async function createRoute(driverId: number, orderIds: string[], optimize
         status: 'Planejada',
         optimized,
         distanceKm,
-        etaMin: estimateEtaMin(distanceKm, stops.length),
+        etaMin: tripEtaMin ?? estimateEtaMin(distanceKm, stops.length),
         progress: 0,
       })
       .returning()
